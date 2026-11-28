@@ -38,6 +38,8 @@ pub struct WorkerConfig {
 impl Default for WorkerConfig {
     /// {
     ///   責務: [default: 10 ms間隔・512件・48000件上限の既定値]
+    ///   処理: [1: 固定の既定値を返す]
+    ///   引数: []
     ///   戻り値: [`Self`]
     /// }
     fn default() -> Self {
@@ -209,6 +211,8 @@ impl LiveWorker {
 
     /// {
     ///   責務: [stats: 累計と直近の失敗を複製して返す]
+    ///   処理: [1: lockして複製する]
+    ///   引数: []
     ///   戻り値: [`WorkerStats`]
     /// }
     #[must_use]
@@ -218,6 +222,8 @@ impl LiveWorker {
 
     /// {
     ///   責務: [is_running: threadが生きているか]
+    ///   処理: [1: join handleが終了済みか確認する]
+    ///   引数: []
     ///   戻り値: [`bool`]
     /// }
     #[must_use]
@@ -230,6 +236,8 @@ impl Drop for LiveWorker {
     /// {
     ///   責務: [drop: channelを閉じてworkerを停止しjoinする]
     ///   処理: [1: senderを捨てる, 2: threadをjoinする(panicは握りつぶさず無視)]
+    ///   引数: []
+    ///   戻り値: []
     /// }
     fn drop(&mut self) {
         self.commands = None;
@@ -277,6 +285,7 @@ fn tick<E: PitchEstimator, S: MicrophoneSource>(
 
 /// {
 ///   責務: [lock: 毒状態でも統計を読めるようにlockを得る]
+///   処理: [1: lockし、毒状態なら中身をそのまま使う]
 ///   引数: [mutex]
 ///   戻り値: [`MutexGuard`]
 /// }
