@@ -13,6 +13,7 @@ import soundfile as sf
 
 from open_karaoke_analysis.adapters import AdapterRegistry, AnalysisCancelled, AnalysisContext
 from open_karaoke_analysis.contracts import ModelInfo, Role, ServiceError
+from open_karaoke_analysis.quality_report import report_from_json
 from open_karaoke_analysis.song import STAGES, SongAdapter
 
 
@@ -155,6 +156,10 @@ def test_pipeline_order_provenance_reference_and_immutable_input(tmp_path, sourc
         data = (tmp_path / asset["source"]).read_bytes()
         assert len(data) == asset["bytes"]
         assert hashlib.sha256(data).hexdigest() == asset["sha256"]
+    report_path = next(a for a in artifacts if a.endswith("/quality_report.json"))
+    report = report_from_json((tmp_path / report_path).read_text(encoding="utf-8"))
+    assert report.playability == "playable" and report.flags == ()
+    assert [name for name, _ in report.stage_models] == list(STAGES)
     source.write_bytes(b"replaced after analysis")
     snapshot = next(a for a in doc["assets"] if a["destination"] == "audio/original_48k.wav")
     copied = (tmp_path / snapshot["source"]).read_bytes()
@@ -296,6 +301,20 @@ def test_fingerprint_stable_across_jobs_but_changes_with_version(tmp_path, sourc
 
     assert fingerprint(1) == fingerprint(1)
     assert fingerprint(1) != fingerprint(2)
+
+
+def test_quality_report_is_byte_identical_across_jobs_and_keeps_model_ids(tmp_path, source):
+    adapter = SongAdapter(fixture_registry([]))
+
+    def report_text():
+        artifacts = adapter.analyze(context(tmp_path, source), {"title": "t"})
+        path = next(a for a in artifacts if a.endswith("/quality_report.json"))
+        return json.loads((tmp_path / path).read_text(encoding="utf-8"))
+
+    first, second = report_text(), report_text()
+    assert first == second
+    ids = {ref["stage"]: ref["model_id"] for ref in first["stage_models"]}
+    assert ids["stems"] == "fixture-stems"
 
 
 def test_later_adapter_cannot_mutate_an_earlier_result(tmp_path, source):

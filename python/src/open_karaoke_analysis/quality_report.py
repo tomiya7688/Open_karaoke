@@ -10,6 +10,8 @@ from enum import StrEnum
 QUALITY_REPORT_FORMAT_VERSION = 1
 _HEX64 = re.compile(r"[0-9a-f]{64}")
 _NAME = re.compile(r"[a-z][a-z0-9_.]{0,63}")
+# 実Adapterのmodel idはハイフンを含む(例: umx-hq)ため、model_idだけ許す。
+_MODEL_ID = re.compile(r"[a-z][a-z0-9_.-]{0,63}")
 STAGES = ("stems", "lyrics", "alignment", "pitch", "events", "notes")
 DIAGNOSTIC_CODES = (
     "whisper_repeat",
@@ -232,7 +234,8 @@ class ModelRef:
           エラー: [QualityReportError: 形式不正]
         }
         """
-        _name(self.model_id, "model_id")
+        if not isinstance(self.model_id, str) or _MODEL_ID.fullmatch(self.model_id) is None:
+            raise _fail(f"model_id must match {_MODEL_ID.pattern}")
         if not isinstance(self.model_version, str) or not 0 < len(self.model_version) <= 64:
             raise _fail("model_version must be a 1..64 char string")
         _hex(self.weights_sha256, "weights_sha256", nullable=True)
