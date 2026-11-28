@@ -264,12 +264,9 @@ fn credit_is_rejected_while_not_playing_and_the_ledger_is_unchanged() {
     };
     let mut rejected = None;
     for sample in sing(clock.epoch(), 0) {
-        match scorer.push(&clock, &mut sink, sample) {
-            Err(error) => {
-                rejected = Some(error);
-                break;
-            }
-            Ok(_) => {}
+        if let Err(error) = scorer.push(&clock, &mut sink, sample) {
+            rejected = Some(error);
+            break;
         }
     }
     assert!(

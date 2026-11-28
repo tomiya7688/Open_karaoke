@@ -3,7 +3,9 @@
 # 変更ファイルから必要な検査だけを選び、PASS/FAIL/SKIPを1つの要約で出す。FAILがあれば終了コード1。
 # 使い方: bash scripts/check_ci_local.sh [--all] [--base origin/main]
 # 補足: ローカルのclippyはCIの`stable`より新しい場合があり、mainに元からある指摘が出ることがある。
-#       そのためclippyは「今回の変更ファイルに出た指摘」だけをFAILとし、他は件数をNOTEに出す。
+#       そのためclippyは「今回の変更行に出た指摘」だけをFAILとし、他は件数をNOTEに出す。
+#       `-D warnings`を付けないのは、mainの既存指摘でlibが止まり、結合テスト等の後続ターゲットが
+#       検査されなくなる(=指摘を見逃す)のを避けるため。
 set -u
 cd "$(git rev-parse --show-toplevel)"
 BASE=origin/main
@@ -49,7 +51,7 @@ else skip "Python検査"; fi
 
 if changed '^core/|^Cargo\.|^examples/'; then
   step "cargo fmt --check" cargo fmt --all -- --check
-  cargo clippy --locked --workspace --all-targets -- -D warnings >"/tmp/ci_clippy_$$.log" 2>&1
+  cargo clippy --locked --workspace --all-targets >"/tmp/ci_clippy_$$.log" 2>&1
   # clippyの指摘のうち、今回追加・変更した行(git diff -U0)に出たものだけをFAILにする。
   RESULT=$(python3 - "$BASE" "/tmp/ci_clippy_$$.log" <<'PY'
 import re, subprocess, sys
