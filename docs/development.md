@@ -61,6 +61,8 @@ Run one command before opening or updating a PR:
 pwsh scripts/check_local.ps1
 ```
 
+On the cloud container (no `pwsh`), run `bash scripts/check_ci_local.sh` instead: it runs the same commands as `ci.yml` / `song-import.yml` for the changed areas and fails only on clippy findings in changed lines (the local clippy can be newer than CI's `stable`).
+
 It compares `origin/main` (no fetch; run `git fetch` yourself) with committed, uncommitted and
 untracked changes, then selects the checks automatically:
 

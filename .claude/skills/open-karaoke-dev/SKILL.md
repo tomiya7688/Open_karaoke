@@ -34,6 +34,7 @@ gh pr list --json number,headRefName,title --jq '.[]|"\(.number) \(.headRefName)
 
 ## 3. 検証
 
+- クラウド（`pwsh`無し）は **`bash scripts/check_ci_local.sh`**（CIと同じコマンドを変更範囲だけ実行。要約のNOTE/UNVERIFIEDはPRへ）。ローカルは下記。
 - PR前は **`pwsh scripts/check_local.ps1`** の1コマンド（変更ファイルから検査を自動選択、PASS/FAIL/SKIP/UNVERIFIEDを1つの要約で出力、FAILなら終了コード1）。
 - 依存が無いと FAIL で止まる。自動installはしない。必要なら `python -m pip install -e "./python[dev]"` をユーザー環境で1回。
 - 完全な検査は CI（`scripts/check.ps1` と各workflow）。成功ログ全文は読まず、失敗jobの最初のerrorだけ読む:
