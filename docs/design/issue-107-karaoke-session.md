@@ -162,3 +162,5 @@ seekは `s < duration_samples` のみ（`out_of_range`）。内部イベント: 
 ## 未確定・検証方法
 - 実デバイスのhotplug検出、可聴時刻の測定遅延: 107.3/107.4と#40/#19の実機ゲート。
 - SSE上限・購読数: 107.5で測定して決める（イベントログ64・購読8は暫定）。
+- Capture anchor（107.6の残り）: `LiveWorker`は`ClockDomain::Capture`のanchorが束縛済みの`ClockSession`を前提にするが、本番でそのanchorを作る経路はまだ無い。`AudioIo::counters()`は同時刻のhardware timestampではなく（`audio_clock.rs`の`observe_audio`の補足）、captureとoutputの時刻差は実デバイスの測定（#40/#19）でしか決められない。実機無しで「output位置＝capture位置」と仮定すると遅延を0と偽るため、実機ゲートまで配線しない（未測定は`LatencyCalibration::Unknown`のまま）。
+- ring枯渇時の読み捨て: workerは採点できない間（pause・Ready）もringを読み続けて捨てる。ringが溢れるとcapture欠落（`input_overrun_frames`）でclock epochが無効化されるため、読み捨ては意図した動作で、バックオフは入れない。
