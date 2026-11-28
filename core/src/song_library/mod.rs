@@ -286,6 +286,34 @@ impl SongLibrary {
         Ok(Self::load_at(&path, id)?.0)
     }
 
+    /// {
+    ///   責務: [`read_quality_report`: 公開済みの曲の品質レポート(`provenance/quality_report.json`)をそのまま読む]
+    ///   処理: [1: 保存先ディレクトリ検査, 2: 曲ディレクトリとレポートの存在確認(無ければNotFound), 3: 上限付きJSON読込, 4: format_version=1だけ許可]
+    ///   引数: [id: 曲ID]
+    ///   戻り値: [Workerが書いた品質レポートのJSON(Coreは解釈・再計算しない)]
+    ///   エラー: [NotFound: 曲またはレポートが無い(旧版の曲を含む), TooLarge: 上限超過, Invalid: 版が未対応, Json: 壊れたJSON]
+    ///   補足: [レポートは診断であり、再生可否や精度を保証しない。曲の本体(`load`)の検証とは独立]
+    /// }
+    /// # Errors
+    /// Rejects absent songs/reports, oversized or malformed JSON and unsupported versions.
+    #[allow(clippy::doc_markdown)] // JSON風宣言コメントがenum名・snake_caseを含む
+    pub fn read_quality_report(&self, id: Uuid) -> Result<serde_json::Value, ImportError> {
+        check_directory(&self.root)?;
+        let song = under(&self.root, &id.to_string())?;
+        if !song.try_exists()? {
+            return Err(ImportError::NotFound);
+        }
+        let file = under(&song, "provenance/quality_report.json")?;
+        if !file.try_exists()? {
+            return Err(ImportError::NotFound);
+        }
+        let report: serde_json::Value = bounded_json(&file, MAX_JSON)?;
+        if report.get("format_version") != Some(&serde_json::Value::from(1)) {
+            return Err(ImportError::Invalid("unsupported quality report version"));
+        }
+        Ok(report)
+    }
+
     /// Sorted cursor pagination. Damaged entries are reported, never silently hidden.
     /// # Errors
     /// Rejects invalid limits, excessive catalog size and filesystem errors.

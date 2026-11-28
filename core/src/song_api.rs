@@ -38,6 +38,7 @@ pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/songs", get(list))
         .route("/songs/{id}", get(load).patch(edit))
+        .route("/songs/{id}/quality-report", get(quality_report))
 }
 
 fn library(state: &AppState) -> Result<SongLibrary, ApiError> {
@@ -178,6 +179,32 @@ async fn load(
     .map_err(|_| worker_error())?
     .map(Json)
     .map_err(|error| api_error(&error))
+}
+
+/// {
+///   責務: [`quality_report`: `GET /songs/{id}/quality-report`。登録時に保存した品質レポートを読み取り専用で返す]
+///   処理: [1: ライブラリと入出力予算の確認, 2: ブロッキングスレッドで読込, 3: TooLarge→413 / NotFound→404(レポート無しの曲を含む) / 他は`api_error`]
+///   引数: [state: アプリ状態, id: 曲ID(パス)]
+///   戻り値: [Workerが書いたレポートJSON]
+///   エラー: [ApiError(404/413/422/429/503)]
+/// }
+async fn quality_report(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let library = library(&state)?;
+    let permit = permit(&library)?;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        library.read_quality_report(id)
+    })
+    .await
+    .map_err(|_| worker_error())?
+    .map(Json)
+    .map_err(|error| match error {
+        ImportError::TooLarge => ApiError(StatusCode::PAYLOAD_TOO_LARGE, error.to_string()),
+        other => api_error(&other),
+    })
 }
 
 /// {
