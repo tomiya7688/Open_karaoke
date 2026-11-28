@@ -303,6 +303,20 @@ def test_fingerprint_stable_across_jobs_but_changes_with_version(tmp_path, sourc
     assert fingerprint(1) != fingerprint(2)
 
 
+def test_quality_report_is_byte_identical_across_jobs_and_keeps_model_ids(tmp_path, source):
+    adapter = SongAdapter(fixture_registry([]))
+
+    def report_text():
+        artifacts = adapter.analyze(context(tmp_path, source), {"title": "t"})
+        path = next(a for a in artifacts if a.endswith("/quality_report.json"))
+        return json.loads((tmp_path / path).read_text(encoding="utf-8"))
+
+    first, second = report_text(), report_text()
+    assert first == second
+    ids = {ref["stage"]: ref["model_id"] for ref in first["stage_models"]}
+    assert ids["stems"] == "fixture-stems"
+
+
 def test_later_adapter_cannot_mutate_an_earlier_result(tmp_path, source):
     registry = fixture_registry([])
     delegate = registry.adapters["fixture-notes"].analyze

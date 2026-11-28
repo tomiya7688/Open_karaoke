@@ -1,5 +1,7 @@
 """#108.4 RepairExecutorの契約テスト(注入した偽runnerのみ。実モデル・実精度は含まない)。"""
 
+import json
+
 import pytest
 
 from open_karaoke_analysis.adapters import AnalysisCancelled
@@ -78,6 +80,17 @@ def test_resolved_window_drops_its_flags_and_records_the_repair_attempt():
     assert result.attempt.kind == "repair" and result.attempt.pass_index == 1
     assert result.attempt.parent_report_sha256 == plan.input_fingerprint
     assert {o.status for o in result.outcomes} == {"resolved"}
+
+
+def test_parent_hash_is_the_parent_reports_own_sha256_and_mismatch_is_rejected():
+    report = make_report((10 * RATE, 12 * RATE))
+    plan = planned(report)
+    result = execute_plan(report, plan, lambda w, m: ())
+    assert json.loads(report_to_json(report))["report_sha256"] == report.sha256()
+    assert result.attempt.parent_report_sha256 == report.sha256()
+    other = make_report((20 * RATE, 22 * RATE))
+    with pytest.raises(QualityReportError):
+        execute_plan(other, plan, lambda w, m: ())
 
 
 def test_finalized_report_round_trips_with_repair_provenance():

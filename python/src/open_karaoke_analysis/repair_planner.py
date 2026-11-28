@@ -17,7 +17,6 @@ from .quality_report import (
     QualityFlag,
     QualityReport,
     QualityReportError,
-    report_to_json,
 )
 
 PLAN_VERSION = 1
@@ -307,7 +306,7 @@ def plan_repairs(report: QualityReport, budget: RepairBudget, duration_samples: 
     """
     if type(duration_samples) is not int or not 1 <= duration_samples <= MAX_SAMPLES:
         raise _fail("duration_samples must be a positive integer within the song limit")
-    fingerprint = hashlib.sha256(report_to_json(report).encode("utf-8")).hexdigest()
+    fingerprint = report.sha256()
     skipped: list[SkippedRepair] = []
     spans: dict[str, list[tuple[int, int]]] = {}
     for flag in report.flags:

@@ -161,10 +161,15 @@ def execute_plan(
       引数: [report: 元レポート, plan: 計画, run_window: 区間実行(注入), cancelled: 中止判定]
       戻り値: [RepairResult]
       副作用: [run_windowが持つもの以外なし]
-      エラー: [AnalysisCancelled: 中止された場合(部分結果は返さない)]
+      エラー: [
+        AnalysisCancelled: 中止された場合(部分結果は返さない),
+        QualityReportError: 計画が別のレポート用に作られた場合
+      ]
       補足: [attemptの親は計画の入力指紋(元レポートhash)。精度の改善は主張しない]
     }
     """
+    if plan.input_fingerprint != report.sha256():
+        raise QualityReportError("repair plan was made for a different report")
     if not plan.actionable:
         return RepairResult(None, (), report.flags)
     state = {

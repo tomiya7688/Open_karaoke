@@ -34,6 +34,10 @@
 - 関数: `build_quality_report`（組立）, `report_to_json`（正規直列化）, `report_from_json`（検証付き読込）, `assess_*`（信号→flag）。
 - JSON形: `{format_version, assessor, attempt, inputs[], stage_models[], flags[], playability, warning_codes[], report_sha256}`。`report_sha256` は当該キーを除いた正規JSONのSHA-256。
 
+## 識別子の取り決め
+- `parent_report_sha256` と `RepairPlan.input_fingerprint` は親レポートの `report_sha256`（`QualityReport.sha256()`）と一致させる。`execute_plan` は別レポート用の計画を拒否する。
+- `ModelRef.model_id` はAdapterの`info.id`をそのまま保持する（ハイフン可）。`options_sha256`は`*_artifact`を除いた正規JSONで、同じ曲・設定ならjobが違っても出力が一致する。
+
 ## 守る規則
 48 kHz整数、日本語宣言コメント、継承禁止、モデル/校正を推測しない（未公開値はnull）、数値精度を主張しない。
 

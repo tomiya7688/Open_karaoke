@@ -244,11 +244,16 @@ def _quality_report(
         info = stage["model"]
         weights = (stage["runtime"] or {}).get("weights_sha256")
         models[stage["role"]] = ModelRef(
-            "m" + re.sub(r"[^a-z0-9_.]", "_", str(info["id"]).lower())[:63],
-            str(info["version"])[:64] or "unknown",
+            str(info["id"]),
+            str(info["version"]),
             weights if isinstance(weights, str) else None,
+            # *_artifactはjob固有のパスを含むため除き、同じ曲・設定で出力を決定的にする。
             hashlib.sha256(
-                json.dumps(stage["options"], sort_keys=True, default=str).encode()
+                json.dumps(
+                    {k: v for k, v in stage["options"].items() if not k.endswith("_artifact")},
+                    sort_keys=True,
+                    separators=(",", ":"),
+                ).encode()
             ).hexdigest(),
         )
     report = build_quality_report(
