@@ -269,14 +269,10 @@ impl<E: PitchEstimator> LiveScorer<E> {
 
     /// {
     ///   責務: [pump: micの有界ringを上限付きで読み、採点・加点まで進める(workerが定期的に呼ぶ)]
-    ///   処理: [
-    ///     1: `chunk`単位で最大`max_samples`まで読む(読めなければ終了),
-    ///     2: 各sampleを`push`へ渡し、frame数・取込数・新規加点を集計
-    ///   ]
-    ///   引数: [source: mic源, clock: 現epochの時計, credit: 加点台帳, chunk: 1回に読む件数, max_samples: 1回のpumpの読取上限]
+    ///   処理: [1: `pump_into`で空の報告へ集計する, 2: 失敗時は報告を捨てて失敗だけ返す]
+    ///   引数: [source, clock, credit, chunk: 1回に読む件数, max_samples: 読取上限]
     ///   戻り値: [`Result<PumpReport, LiveScoringError>`]
-    ///   エラー: [`push`のエラー。その時点までの読取済みsampleは戻らない(呼び出し側がepoch再同期する)]
-    ///   補足: [audio callbackからは呼ばない。確保はpump呼出しごとにchunk buffer1つのみ]
+    ///   エラー: [最初の`push`失敗]
     /// }
     ///
     /// # Errors
@@ -290,6 +286,34 @@ impl<E: PitchEstimator> LiveScorer<E> {
         max_samples: usize,
     ) -> Result<PumpReport, LiveScoringError> {
         let mut report = PumpReport::default();
+        self.pump_into(source, clock, credit, chunk, max_samples, &mut report)?;
+        Ok(report)
+    }
+
+    /// {
+    ///   責務: [`pump_into`: pumpと同じだが、失敗しても読んだ分の集計を呼び出し側の報告へ残す]
+    ///   処理: [
+    ///     1: `chunk`単位で最大`max_samples`まで読む(読めなければ終了),
+    ///     2: 各sampleを`push`へ渡し集計する。失敗してもchunkの残りは最後まで推定器へ流し(時系列を欠かさない)、最初の失敗だけ覚える,
+    ///     3: 最後に覚えた失敗を返す
+    ///   ]
+    ///   引数: [source, clock, credit, chunk, max_samples, report: 集計先]
+    ///   戻り値: [`Result<(), LiveScoringError>`]
+    ///   エラー: [最初の`push`失敗(集計は`report`に残る)]
+    ///   補足: [audio callbackからは呼ばない。確保はchunk buffer1つのみ]
+    /// }
+    ///
+    /// # Errors
+    /// Returns the first push failure after the whole read has been processed.
+    pub fn pump_into<S: MicrophoneSource, C: CreditSink>(
+        &mut self,
+        source: &S,
+        clock: &ClockSession,
+        credit: &mut C,
+        chunk: usize,
+        max_samples: usize,
+        report: &mut PumpReport,
+    ) -> Result<(), LiveScoringError> {
         let chunk = chunk.max(1);
         let mut buffer = vec![
             TimestampedMicrophoneSample {
@@ -299,6 +323,7 @@ impl<E: PitchEstimator> LiveScorer<E> {
             };
             chunk
         ];
+        let mut first_error = None;
         let mut remaining = max_samples;
         while remaining > 0 {
             let want = chunk.min(remaining);
@@ -309,15 +334,21 @@ impl<E: PitchEstimator> LiveScorer<E> {
             remaining = remaining.saturating_sub(got);
             report.read += got as u64;
             for sample in &buffer[..got] {
-                if let Some(frame) = self.push(clock, credit, *sample)? {
-                    report.frames += 1;
-                    report.accepted +=
-                        u64::from(matches!(frame.outcome, FrameOutcome::Accepted(_)));
-                    report.fresh_samples += frame.fresh_samples;
+                match self.push(clock, credit, *sample) {
+                    Ok(Some(frame)) => {
+                        report.frames += 1;
+                        report.accepted +=
+                            u64::from(matches!(frame.outcome, FrameOutcome::Accepted(_)));
+                        report.fresh_samples += frame.fresh_samples;
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        first_error.get_or_insert(error);
+                    }
                 }
             }
         }
-        Ok(report)
+        first_error.map_or(Ok(()), Err)
     }
 
     /// {
