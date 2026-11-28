@@ -474,7 +474,13 @@ async fn patch_keeps_origin_and_version_guards() {
     }
 }
 
-/// 108.5: 品質レポートの読取り（無い曲は404、保存済みならそのまま200、壊れ・巨大・未対応版は拒否、他IDは404）。
+/// {
+///   責務: [`quality_report_is_read_only_and_fails_closed`: 品質レポート読取りの契約(108.5)を検証する]
+///   処理: [1: レポート無しの曲は404, 2: 保存済みはそのまま200, 3: 未対応版・壊れたJSONは422, 4: 16 MiB超は413, 5: 未知IDは404]
+///   引数: []
+///   戻り値: []
+///   副作用: [一時ディレクトリへ曲とレポートを書く]
+/// }
 #[tokio::test]
 async fn quality_report_is_read_only_and_fails_closed() {
     let (root, state, source) = setup().await;
