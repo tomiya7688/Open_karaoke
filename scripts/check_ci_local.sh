@@ -34,7 +34,7 @@ step() { # step <名前> <コマンド...>
 }
 skip() { SUMMARY+="SKIP  $1 (対象の変更なし)"$'\n'; }
 
-step "宣言コメント差分検査" python3 scripts/check_declaration_comments.py --base "$BASE"
+step "宣言コメント差分検査" python3 scripts/check_declaration_comments.py --base "$BASE" --head WORKTREE
 
 if changed '^python/|^pyproject'; then
   step "ruff check" python3 -m ruff check python
