@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use crate::{
     audio_clock::{ClockEpoch, ClockError, ClockSession, LatencyCalibration},
-    audio_engine::TimestampedMicrophoneSample,
+    audio_engine::{AudioIo, TimestampedMicrophoneSample},
     karaoke_session::{EventOrigin, KaraokeError, KaraokeSessionRegistry, ScoreEligibility},
     scoring::{
         FrameOutcome, ScoreResult, ScoringError, ScoringSession,
@@ -68,6 +68,44 @@ impl CreditSink for RegistryCredit<'_> {
     fn credit(&mut self, start: u64, end: u64) -> Result<Vec<(u64, u64)>, KaraokeError> {
         self.registry.credit(self.origin, start, end)
     }
+}
+
+/// {
+///   責務: [`MicrophoneSource`: 現epochのmic sampleを時刻付きで読む抽象。実体は`AudioIo`の有界ring]
+///   フィールド: []
+/// }
+pub trait MicrophoneSource {
+    /// {
+    ///   責務: [read: 出力領域へ読めた分だけmic sampleを詰める]
+    ///   処理: [1: 現epochのsampleだけを読む, 2: 枯渇したら読めた件数で返す]
+    ///   引数: [output: 受け取り領域]
+    ///   戻り値: [読み取った件数]
+    /// }
+    fn read(&self, output: &mut [TimestampedMicrophoneSample]) -> usize;
+}
+
+impl MicrophoneSource for AudioIo {
+    /// {
+    ///   責務: [read: `AudioIo`の有界ringから時刻付きで読む]
+    ///   処理: [1: `read_microphone_timestamped`へ委譲する]
+    ///   引数: [output: 受け取り領域]
+    ///   戻り値: [読み取った件数]
+    /// }
+    fn read(&self, output: &mut [TimestampedMicrophoneSample]) -> usize {
+        self.read_microphone_timestamped(output)
+    }
+}
+
+/// {
+///   責務: [`PumpReport`: 1回のpumpで処理した量。精度は主張しない]
+///   フィールド: [read: 読んだsample数, frames: 完成したframe数, accepted: 採点に取り込んだframe数, fresh_samples: 新規に加点したsample数]
+/// }
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct PumpReport {
+    pub read: u64,
+    pub frames: u64,
+    pub accepted: u64,
+    pub fresh_samples: u64,
 }
 
 /// {
@@ -200,6 +238,59 @@ impl<E: PitchEstimator> LiveScorer<E> {
             latency: mapped.latency,
             fresh_samples,
         }))
+    }
+
+    /// {
+    ///   責務: [pump: micの有界ringを上限付きで読み、採点・加点まで進める(workerが定期的に呼ぶ)]
+    ///   処理: [
+    ///     1: `chunk`単位で最大`max_samples`まで読む(読めなければ終了),
+    ///     2: 各sampleを`push`へ渡し、frame数・取込数・新規加点を集計
+    ///   ]
+    ///   引数: [source: mic源, clock: 現epochの時計, credit: 加点台帳, chunk: 1回に読む件数, max_samples: 1回のpumpの読取上限]
+    ///   戻り値: [`Result<PumpReport, LiveScoringError>`]
+    ///   エラー: [`push`のエラー。その時点までの読取済みsampleは戻らない(呼び出し側がepoch再同期する)]
+    ///   補足: [audio callbackからは呼ばない。確保は初回のchunk bufferのみ]
+    /// }
+    ///
+    /// # Errors
+    /// Returns the first push failure.
+    pub fn pump<S: MicrophoneSource, C: CreditSink>(
+        &mut self,
+        source: &S,
+        clock: &ClockSession,
+        credit: &mut C,
+        chunk: usize,
+        max_samples: usize,
+    ) -> Result<PumpReport, LiveScoringError> {
+        let mut report = PumpReport::default();
+        let chunk = chunk.max(1);
+        let mut buffer = vec![
+            TimestampedMicrophoneSample {
+                epoch: clock.epoch(),
+                stream_sample: 0,
+                sample: 0.0,
+            };
+            chunk
+        ];
+        let mut remaining = max_samples;
+        while remaining > 0 {
+            let want = chunk.min(remaining);
+            let got = source.read(&mut buffer[..want]);
+            if got == 0 {
+                break;
+            }
+            remaining = remaining.saturating_sub(got);
+            report.read += got as u64;
+            for sample in &buffer[..got] {
+                if let Some(frame) = self.push(clock, credit, *sample)? {
+                    report.frames += 1;
+                    report.accepted +=
+                        u64::from(matches!(frame.outcome, FrameOutcome::Accepted(_)));
+                    report.fresh_samples += frame.fresh_samples;
+                }
+            }
+        }
+        Ok(report)
     }
 
     /// {

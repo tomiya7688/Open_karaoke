@@ -10,7 +10,8 @@ use open_karaoke_core::karaoke_session::{
     ScoreEligibility, ScoringMode, SessionSnapshot,
 };
 use open_karaoke_core::live_scoring::{
-    CreditSink, Finality, LiveScorer, LiveScoringError, RegistryCredit,
+    CreditSink, Finality, LiveScorer, LiveScoringError, MicrophoneSource, PumpReport,
+    RegistryCredit,
 };
 use open_karaoke_core::scoring::estimator::{PitchEstimator, YinConfig, YinEstimator};
 use open_karaoke_core::scoring::{FrameOutcome, ScoringConfig, ScoringSession};
@@ -273,4 +274,73 @@ fn credit_is_rejected_while_not_playing_and_the_ledger_is_unchanged() {
         matches!(rejected, Some(LiveScoringError::Credit(_))),
         "{rejected:?}"
     );
+}
+
+/// { 責務: [固定sample列を小分けに返すmic源] }
+struct FakeMic {
+    samples: Vec<TimestampedMicrophoneSample>,
+    next: std::cell::Cell<usize>,
+}
+
+impl MicrophoneSource for FakeMic {
+    fn read(&self, output: &mut [TimestampedMicrophoneSample]) -> usize {
+        let start = self.next.get();
+        let count = output.len().min(self.samples.len() - start);
+        output[..count].copy_from_slice(&self.samples[start..start + count]);
+        self.next.set(start + count);
+        count
+    }
+}
+
+#[test]
+fn pump_matches_per_sample_push_and_respects_the_read_limit() {
+    let (mut reg, instance, snap) = playing(ScoringMode::WholeSong);
+    let epoch = clock(0).epoch();
+    let clock = clock(0);
+    let samples = sing(epoch, 0);
+    let mic = FakeMic {
+        samples: samples.clone(),
+        next: 0.into(),
+    };
+    let mut sink = RegistryCredit {
+        registry: &mut reg,
+        origin: origin(instance, &snap),
+    };
+    let mut live = scorer(epoch);
+    let first = live.pump(&mic, &clock, &mut sink, 1_000, 10_000).unwrap();
+    assert_eq!(first.read, 10_000, "上限で止まる");
+    let rest = live.pump(&mic, &clock, &mut sink, 1_000, 100_000).unwrap();
+    assert_eq!(first.read + rest.read, 40_000);
+    let mut reference = scorer(epoch);
+    let (mut reg2, instance2, snap2) = playing(ScoringMode::WholeSong);
+    let mut sink2 = RegistryCredit {
+        registry: &mut reg2,
+        origin: origin(instance2, &snap2),
+    };
+    let (fresh, accepted) = run(&mut reference, &clock, &mut sink2, &samples);
+    assert_eq!(first.fresh_samples + rest.fresh_samples, fresh);
+    assert_eq!(first.accepted + rest.accepted, accepted);
+    assert_eq!(
+        live.finish(ScoreEligibility::WholeSong),
+        reference.finish(ScoreEligibility::WholeSong)
+    );
+}
+
+#[test]
+fn pump_on_empty_source_does_nothing() {
+    let epoch = clock(0).epoch();
+    let clock = clock(0);
+    let mic = FakeMic {
+        samples: vec![],
+        next: 0.into(),
+    };
+    let (mut reg, instance, snap) = playing(ScoringMode::WholeSong);
+    let mut sink = RegistryCredit {
+        registry: &mut reg,
+        origin: origin(instance, &snap),
+    };
+    let report = scorer(epoch)
+        .pump(&mic, &clock, &mut sink, 64, 1_000)
+        .unwrap();
+    assert_eq!(report, PumpReport::default());
 }
