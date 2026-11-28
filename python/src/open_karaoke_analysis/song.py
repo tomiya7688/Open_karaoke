@@ -548,6 +548,16 @@ class SongAdapter:
         quality = context.write_json(
             "quality_report.json", _quality_report(segments, stages, observed, prefix)
         )
+        # 品質レポートも公開artifactなので、Core側の検査に合わせてprovenance資産へ含める。
+        quality_digest, quality_size = _digest(resolve_artifact(context.root, quality), context)
+        assets.append(
+            {
+                "source": quality,
+                "destination": "provenance/quality_report.json",
+                "sha256": quality_digest,
+                "bytes": quality_size,
+            }
+        )
         result = context.write_json(
             "song-result.json", {"format_version": 1, "bundle": bundle, "assets": assets}
         )

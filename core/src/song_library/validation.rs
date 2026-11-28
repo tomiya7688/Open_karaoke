@@ -216,7 +216,10 @@ impl Export {
 }
 
 fn valid_suffix(suffix: &str) -> Result<(), ImportError> {
-    if matches!(suffix, "source/original_48k.wav" | "source/reference.txt") {
+    if matches!(
+        suffix,
+        "source/original_48k.wav" | "source/reference.txt" | "quality_report.json"
+    ) {
         return Ok(());
     }
     let parts = suffix.split('/').collect::<Vec<_>>();

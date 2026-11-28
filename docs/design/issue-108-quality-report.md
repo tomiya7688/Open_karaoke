@@ -19,7 +19,7 @@
 ## 非目標（後続スライス）
 | スライス | 内容 |
 |---|---|
-| 108.2（実装済） | `song.py`の`_quality_report`が、検証済み歌詞区間の重なり(boundary)だけを診断し、歌詞・音符artifactのhash、各段のモデル参照(未公開の重みhashはnull)を付けて`quality_report.json`を結果の直前に公開。Whisper反復・整列被覆率は上流が値を出すまで評価しない。SongBundleやassetsには入れない |
+| 108.2（実装済） | `song.py`の`_quality_report`が、検証済み歌詞区間の重なり(boundary)だけを診断し、歌詞・音符artifactのhash、各段のモデル参照(未公開の重みhashはnull)を付けて`quality_report.json`を結果の直前に公開。Whisper反復・整列被覆率は上流が値を出すまで評価しない。SongBundleには入れない。Coreの取り込み検査（結果以外の公開artifactは全てprovenance資産）に合わせ、`assets`へ`provenance/quality_report.json`として含め、Rustの`valid_suffix`が許可する |
 | 108.3（実装済） | `plan_repairs`: 再解析可能な診断だけを段ごとに区間化・併合・文脈付与し、予算（試行回数・区間数・区間長）超過は理由付きで見送る。起点段の下流閉包を無効化対象にし、計画を指紋付きJSONにする。integrity違反は見送る。CPU/VRAM/時間の上限とキャンセルは108.4の実行時に扱う |
 | 108.4（実装済） | `execute_plan`: 計画の区間を注入された`run_window`へ委譲し、上限（試行回数）内で未解決区間だけ再実行。区間の失敗・区間外の結果は元flagを保持して他区間を止めない。キャンセルは各区間の前に確認し部分結果を返さない。`local↔song`のsample写像`WindowMap`は範囲外を拒否。`finalize_report`が`kind=repair`・親hash付きで新レポートを組む。実Adapterによる音声切出し・再解析と、Job/artifact公開への接続は未実装 |
 | 108.5 | Core API転送とGUIのwarning/repair availability表示（一意コードの文言表） |
