@@ -48,6 +48,10 @@ gh pr list --json number,headRefName,title --jq '.[]|"\(.number) \(.headRefName)
    `gh pr merge <n> --squash --delete-branch --match-head-commit <SHA>`。
 5. マージ後: `git worktree remove <path>`。Issueのチェック項目はGitHub上で更新。`docs/current_status.md` を直す場合も `origin/main` からのブランチとPRで行う（メインcheckoutのdirtyと混ぜない）。
 
+## 4.5 advisor・サブエージェント（自動・無言）
+
+方針確定前・同じ失敗2回・完了報告前に、確認せず `advisor` を呼ぶ。広範囲の読取りはExploreへ。場面と禁止は `docs/advisor.md`。応答には決定と根拠だけ書き、「アドバイザーが」と言及しない。
+
 ## 5. 報告
 
 成功はコマンド・結果・SHAを1行ずつ。未実行・skip・実行中は `Unverified`。所要時間・削減率は測ったときだけ書く。
