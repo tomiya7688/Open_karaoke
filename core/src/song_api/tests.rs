@@ -473,3 +473,55 @@ async fn patch_keeps_origin_and_version_guards() {
         );
     }
 }
+
+/// {
+///   責務: [`quality_report_is_read_only_and_fails_closed`: 品質レポート読取りの契約(108.5)を検証する]
+///   処理: [1: レポート無しの曲は404, 2: 保存済みはそのまま200, 3: 未対応版・壊れたJSONは422, 4: 16 MiB超は413, 5: 未知IDは404]
+///   引数: []
+///   戻り値: []
+///   副作用: [一時ディレクトリへ曲とレポートを書く]
+/// }
+#[tokio::test]
+async fn quality_report_is_read_only_and_fails_closed() {
+    let (root, state, source) = setup().await;
+    let router = app(state);
+    let id = imported(&router, source.id).await;
+    let url = format!("/songs/{id}/quality-report");
+    // 登録時にレポートが無い曲(旧版)は404。
+    assert_eq!(
+        call(&router, "GET", &url, Value::Null).await.0,
+        StatusCode::NOT_FOUND
+    );
+    let file = root
+        .path()
+        .join("songs")
+        .join(&id)
+        .join("provenance/quality_report.json");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let report = json!({"format_version": 1, "playability": "playable", "flags": []});
+    std::fs::write(&file, report.to_string()).unwrap();
+    assert_eq!(
+        call(&router, "GET", &url, Value::Null).await,
+        (StatusCode::OK, report)
+    );
+    std::fs::write(&file, json!({"format_version": 2}).to_string()).unwrap();
+    assert_eq!(
+        call(&router, "GET", &url, Value::Null).await.0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    std::fs::write(&file, b"{not json").unwrap();
+    assert_eq!(
+        call(&router, "GET", &url, Value::Null).await.0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    std::fs::write(&file, vec![b' '; 16 * 1024 * 1024 + 1]).unwrap();
+    assert_eq!(
+        call(&router, "GET", &url, Value::Null).await.0,
+        StatusCode::PAYLOAD_TOO_LARGE
+    );
+    let other = format!("/songs/{}/quality-report", Uuid::new_v4());
+    assert_eq!(
+        call(&router, "GET", &other, Value::Null).await.0,
+        StatusCode::NOT_FOUND
+    );
+}

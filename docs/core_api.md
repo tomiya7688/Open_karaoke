@@ -40,6 +40,7 @@ stdinを保持する起動元がセッションを所有し、閉じるとCore�
 | GET | `/karaoke-sessions/{id}/events` | 状態イベントのSSE（同時8本まで、超過429）。`?after=N`/`Last-Event-ID`で再開、取りこぼしは`gap`+snapshot |
 | GET | `/songs` | 登録済み曲のUUID cursor一覧。limit / after指定可能 |
 | GET | `/songs/{id}` | 音声込み登録済み曲のSongBundle文書。編集の`base_generation`は`song.artifacts.evidence.generation`（#38） |
+| GET | `/songs/{id}/quality-report` | 登録時に保存した解析品質レポート(`provenance/quality_report.json`)をそのまま返す読取り専用API（#108 108.5）。レポートが無い曲(旧版)・未知の曲は404、`format_version`が1以外・壊れたJSONは422、16 MiB超は413。Coreは解釈・再計算せず、再生可否や精度を保証しない |
 | PATCH | `/songs/{id}` | 歌詞・採点ノートの手編集を原子的に保存（#38 38.3）。下記「曲の手編集」 |
 
 GUI・Evaluatorはこの境界だけを利用する。Python workerの `POST /analysis/{role}` は
