@@ -47,6 +47,7 @@ def _fail(message: str) -> QualityReportError:
     """
     {
       責務: [_fail: 計画の契約違反を表す例外を作る]
+      処理: [1: 説明からQualityReportErrorを生成]
       引数: [message: 説明]
       戻り値: [QualityReportError]
     }
@@ -191,6 +192,8 @@ class RepairPlan:
         """
         {
           責務: [actionable: 実際に再解析する区間があるか]
+          処理: [1: 区間の有無を判定]
+          引数: []
           戻り値: [区間が1つ以上あればTrue]
         }
         """
@@ -346,6 +349,7 @@ def _skip(flag: QualityFlag, reason: str) -> SkippedRepair:
     """
     {
       責務: [_skip: 指摘を見送り記録にする]
+      処理: [1: 指摘の範囲と理由をSkippedRepairへ写す]
       引数: [flag: 対象指摘, reason: 理由コード]
       戻り値: [SkippedRepair]
     }
@@ -357,6 +361,7 @@ def _skip_span(stage: str, start: int, end: int, reason: str) -> SkippedRepair:
     """
     {
       責務: [_skip_span: 併合後の区間を見送り記録にする]
+      処理: [1: 区間と理由をSkippedRepairへ写す]
       引数: [stage: 段, start/end: 核の区間, reason: 理由コード]
       戻り値: [SkippedRepair(code は区間に対応する段の代表コード)]
     }

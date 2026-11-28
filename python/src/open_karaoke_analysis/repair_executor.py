@@ -55,6 +55,8 @@ class WindowMap:
         """
         {
           責務: [song_end: 区間の曲内終端(半開)を返す]
+          処理: [1: 開始に長さを足す]
+          引数: []
           戻り値: [song sample]
         }
         """
@@ -64,6 +66,7 @@ class WindowMap:
         """
         {
           責務: [to_song: local sampleを曲全体のsample indexへ写す]
+          処理: [1: 範囲検査, 2: 開始位置を足す]
           引数: [local: 0..length]
           戻り値: [song sample]
           エラー: [QualityReportError: 区間外]
@@ -77,6 +80,7 @@ class WindowMap:
         """
         {
           責務: [to_local: 曲全体のsample indexを区間内のlocal sampleへ写す]
+          処理: [1: 範囲検査, 2: 開始位置を引く]
           引数: [song: 曲内sample]
           戻り値: [local sample]
           エラー: [QualityReportError: 区間外]
@@ -126,6 +130,7 @@ def _inside(flag: QualityFlag, stage: str, mapping: WindowMap) -> bool:
     """
     {
       責務: [_inside: flagが区間の同じ段・範囲内にあるか]
+      処理: [1: 段の一致, 2: 区間内に収まるか]
       引数: [flag: 対象, stage: 区間の段, mapping: 区間の写像]
       戻り値: [区間内ならTrue]
     }
