@@ -1,6 +1,6 @@
 # #107 Core所有の KaraokeSession 設計
 
-> 状態: 107.1（純粋な状態機械）と107.2（認証付きtransport API、デバイス無し）を実装。107.3（Controller合成、fakeのみ）を実装。107.4（提示timestamp→`clock_quality`、合成のみ）を実装。107.5以降は**未実装**。数値・実機品質の主張はしない。
+> 状態: 107.1（純粋な状態機械）と107.2（認証付きtransport API、デバイス無し）を実装。107.3（Controller合成、fakeのみ）を実装。107.4（提示timestamp→`clock_quality`、合成のみ）を実装。107.6（`LiveScorer`によるリアルタイム音程・採点の接続、合成のみ）を実装。107.5・107.7は**未実装**。数値・実機品質の主張はしない。
 > 参照のみ: [karaoke_session_design.md](../karaoke_session_design.md)（上位設計。本書は内容を再掲せず、差異は下記「上位設計との差」に記す）。
 
 ## 目的と責務の分け方
@@ -35,7 +35,7 @@
 | 107.3 | `KaraokeSessionController`: 曲の読取(`SongSource`)、device lease(`DeviceLeaseProvider`)、準備(preparing→ready)、stream error→`interrupt`、復旧。抽象とfakeでの合成のみ(`core/src/karaoke_controller.rs`)。実SongLibrary配線・実device lease・CPAL/worker組成は**後続**(下記) | #12 #13 | **合成を実装** |
 | 107.4 | output presentation timestamp（`ClockSession`のanchor/遅延品質）をpresented報告へ接続、`clock_quality` | #40 | **実装（合成のみ）** |
 | 107.5 | C# client契約、SSE上限・購読数の実測 | #41 #36 | 未 |
-| 107.6 | リアルタイム音程・採点の接続（credit ledgerを利用） | #14 | 未 |
+| 107.6 | リアルタイム音程・採点の接続（credit ledgerを利用）。`LiveScorer`（`core/src/live_scoring.rs`）が、mic PCM→YIN→整数sampleの時刻写像（旧epochは除外・曲開始前はPreRoll）→採点timeline（同じslotは最新優先で1結果）→加点台帳`CreditSink`（`RegistryCredit`）を束ねる。結果は資格で`Finality`を分け、練習・格下げ（seek等）は`provisional`、連続の通しだけ`final`。デバイス無し・合成正弦波のみ（`core/tests/live_scoring.rs`）。音声callbackからは呼ばず、bounded ringを読むworkerが呼ぶ前提 | #14 | **実装（合成のみ）** |
 | 107.7 | GUI接続・hotplug復旧UI・実機ゲート | #16 #40 #19 | 未 |
 
 ## 107.1 データ契約

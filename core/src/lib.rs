@@ -14,6 +14,7 @@ pub mod inference_policy;
 pub mod karaoke_controller;
 pub mod karaoke_session;
 pub mod karaoke_session_api;
+pub mod live_scoring;
 pub mod mixer;
 pub mod mixer_api;
 pub mod mixer_control;

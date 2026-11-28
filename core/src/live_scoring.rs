@@ -1,0 +1,224 @@
+//! Issue #107 slice 107.6: wires the realtime pitch estimator, the clock mapping, the scoring
+//! timeline and the session credit ledger together. Device-free; the audio callback never calls
+//! this module (a worker drains the bounded microphone ring and pushes samples here).
+
+#![allow(clippy::doc_markdown)] // JSON風宣言コメントがsnake_caseのフィールド名を含む
+
+use serde::Serialize;
+
+use crate::{
+    audio_clock::{ClockEpoch, ClockError, ClockSession, LatencyCalibration},
+    audio_engine::TimestampedMicrophoneSample,
+    karaoke_session::{EventOrigin, KaraokeError, KaraokeSessionRegistry, ScoreEligibility},
+    scoring::{
+        FrameOutcome, ScoreResult, ScoringError, ScoringSession,
+        estimator::{PitchEstimator, map_capture_frame},
+    },
+};
+
+/// {
+///   責務: [`Finality`: 結果が確定か暫定かを表す。練習・格下げ済みは暫定、連続の通し歌唱だけ確定]
+///   フィールド: [provisional: 暫定(練習/seek等で格下げ), final_: 確定(通し歌唱)]
+/// }
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Finality {
+    Provisional,
+    Final,
+}
+
+/// {
+///   責務: [`CreditSink`: 採点済み区間を加点台帳へ登録する抽象。実体はセッションの台帳]
+///   フィールド: []
+/// }
+pub trait CreditSink {
+    /// {
+    ///   責務: [credit: 曲上の半開区間[start, end)を登録し、新規に加点できた区間を返す]
+    ///   処理: [1: 台帳へ委譲する]
+    ///   引数: [start: 開始song sample, end: 終端song sample(排他)]
+    ///   戻り値: [`Result<Vec<(u64, u64)>, KaraokeError>`: 新規区間(空なら全て重複)]
+    ///   エラー: [台帳の拒否(`NotPlaying` `StaleEpoch` `InvalidRange` `LedgerFull`)]
+    /// }
+    ///
+    /// # Errors
+    /// Returns the ledger rejection; the ledger is unchanged on error.
+    fn credit(&mut self, start: u64, end: u64) -> Result<Vec<(u64, u64)>, KaraokeError>;
+}
+
+/// {
+///   責務: [`RegistryCredit`: `KaraokeSessionRegistry`の台帳を出所付きで`CreditSink`として使う]
+///   フィールド: [registry: セッション登録簿, origin: 出所(instance/session/epoch)]
+/// }
+pub struct RegistryCredit<'a> {
+    pub registry: &'a mut KaraokeSessionRegistry,
+    pub origin: EventOrigin,
+}
+
+impl CreditSink for RegistryCredit<'_> {
+    /// {
+    ///   責務: [credit: 出所を検証して登録簿の台帳へ登録する]
+    ///   処理: [1: 登録簿の`credit`へ委譲する]
+    ///   引数: [start, end]
+    ///   戻り値: [新規区間]
+    ///   エラー: [登録簿の拒否]
+    /// }
+    ///
+    /// # Errors
+    /// Propagates the registry rejection.
+    fn credit(&mut self, start: u64, end: u64) -> Result<Vec<(u64, u64)>, KaraokeError> {
+        self.registry.credit(self.origin, start, end)
+    }
+}
+
+/// {
+///   責務: [`LiveScoringError`: 結線層の失敗。時計・採点・台帳のどこで拒否されたかを残す]
+///   フィールド: []
+/// }
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum LiveScoringError {
+    Clock(ClockError),
+    Scoring(ScoringError),
+    Credit(KaraokeError),
+}
+
+/// {
+///   責務: [`ScoredFrame`: 1 frameの採点結果と加点の増分。精度は主張しない]
+///   フィールド: [outcome: 採点timelineでの扱い, latency: 遅延補正の品質, fresh_samples: 台帳で新規に加点できたsample数]
+/// }
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScoredFrame {
+    pub outcome: FrameOutcome,
+    pub latency: LatencyCalibration,
+    pub fresh_samples: u64,
+}
+
+/// {
+///   責務: [`LiveResult`: 採点結果と確定/暫定の区別]
+///   フィールド: [finality: 確定か暫定か, result: 採点結果]
+/// }
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LiveResult {
+    pub finality: Finality,
+    pub result: ScoreResult,
+}
+
+/// {
+///   責務: [`LiveScorer`: 推定器・時刻写像・採点timeline・台帳を1つのworker用の部品として束ねる]
+///   フィールド: [estimator: F0推定器, scoring: 採点セッション]
+///   補足: [継承を使わず保持・委譲する。ここではallocation/IO/lockを音声callbackへ持ち込まない(workerが呼ぶ)]
+/// }
+pub struct LiveScorer<E: PitchEstimator> {
+    estimator: E,
+    scoring: ScoringSession,
+}
+
+impl<E: PitchEstimator> LiveScorer<E> {
+    /// {
+    ///   責務: [new: 推定器と採点セッションを束ねる]
+    ///   処理: [1: そのまま保持する]
+    ///   引数: [estimator: 推定器, scoring: 採点セッション]
+    ///   戻り値: [`Self`]
+    /// }
+    #[must_use]
+    pub fn new(estimator: E, scoring: ScoringSession) -> Self {
+        Self { estimator, scoring }
+    }
+
+    /// {
+    ///   責務: [`begin_epoch`: 新しいtransport epochへ切り替え、旧epochのPCMを推定器に残さない]
+    ///   処理: [1: 推定器のbufferを捨てる, 2: 採点側のepochを進める]
+    ///   引数: [epoch: 新しい現epoch]
+    ///   戻り値: [`Result<(), ScoringError>`]
+    ///   エラー: [`ScoringError`: 採点側がepochを拒否した場合]
+    /// }
+    ///
+    /// # Errors
+    /// Propagates the scoring session rejection.
+    pub fn begin_epoch(&mut self, epoch: ClockEpoch) -> Result<(), ScoringError> {
+        self.estimator.reset();
+        self.scoring.begin_epoch(epoch)
+    }
+
+    /// {
+    ///   責務: [push: mic 1 sampleを推定器へ流し、frameが完成したら写像・採点・加点まで進める]
+    ///   処理: [
+    ///     1: 推定器へpush(未完成ならNone),
+    ///     2: capture→song sampleへ整数のまま写像(旧epochは`StaleEpochDropped`、曲開始前は`PreRoll`),
+    ///     3: 採点timelineへ取り込む(同じslotは最新優先で上書き=1 slot 1結果),
+    ///     4: 取り込めたframeの区間[song_sample, +hop)を台帳へ登録し新規sample数を得る
+    ///   ]
+    ///   引数: [clock: 現epochの時計, credit: 加点台帳, sample: epoch/capture位置付きPCM]
+    ///   戻り値: [`Result<Option<ScoredFrame>, LiveScoringError>`: frameが完成した場合のみSome]
+    ///   エラー: [Clock(未anchor・overflow等) / Scoring / Credit(`NotPlaying`等。採点slotは書込済みで台帳は不変)]
+    ///   補足: [台帳のInvalidRange(曲終端超過)は新規0として扱う。精度は主張しない]
+    /// }
+    ///
+    /// # Errors
+    /// Returns the clock, scoring or ledger rejection.
+    pub fn push<C: CreditSink>(
+        &mut self,
+        clock: &ClockSession,
+        credit: &mut C,
+        sample: TimestampedMicrophoneSample,
+    ) -> Result<Option<ScoredFrame>, LiveScoringError> {
+        let Some(captured) = self.estimator.push(sample) else {
+            return Ok(None);
+        };
+        let (frame, mapped) = match map_capture_frame(clock, captured) {
+            Ok(pair) => pair,
+            Err(ClockError::StaleEpoch) => {
+                return Ok(Some(ScoredFrame {
+                    outcome: FrameOutcome::StaleEpochDropped,
+                    latency: LatencyCalibration::Unknown,
+                    fresh_samples: 0,
+                }));
+            }
+            Err(ClockError::BeforeSongStart) => {
+                return Ok(Some(ScoredFrame {
+                    outcome: FrameOutcome::PreRoll,
+                    latency: LatencyCalibration::Unknown,
+                    fresh_samples: 0,
+                }));
+            }
+            Err(error) => return Err(LiveScoringError::Clock(error)),
+        };
+        let outcome = self
+            .scoring
+            .push_frame(frame)
+            .map_err(LiveScoringError::Scoring)?;
+        let mut fresh_samples = 0;
+        if matches!(outcome, FrameOutcome::Accepted(_)) {
+            let hop = u64::from(self.estimator.hop_samples());
+            match credit.credit(frame.song_sample, frame.song_sample + hop) {
+                Ok(fresh) => fresh_samples = fresh.iter().map(|(start, end)| end - start).sum(),
+                Err(KaraokeError::InvalidRange) => {}
+                Err(error) => return Err(LiveScoringError::Credit(error)),
+            }
+        }
+        Ok(Some(ScoredFrame {
+            outcome,
+            latency: mapped.latency,
+            fresh_samples,
+        }))
+    }
+
+    /// {
+    ///   責務: [finish: 現時点の結果を、資格に応じて確定/暫定として返す]
+    ///   処理: [1: 資格がWholeSongなら確定、Practice/Downgradedなら暫定にする, 2: 採点結果を添える]
+    ///   引数: [eligibility: セッションの`score_eligibility`]
+    ///   戻り値: [`LiveResult`]
+    ///   補足: [格下げ済み(seek・中断)の結果は確定として扱わない。練習の結果も暫定のまま]
+    /// }
+    #[must_use]
+    pub fn finish(&self, eligibility: ScoreEligibility) -> LiveResult {
+        let finality = if eligibility == ScoreEligibility::WholeSong {
+            Finality::Final
+        } else {
+            Finality::Provisional
+        };
+        LiveResult {
+            finality,
+            result: self.scoring.result(),
+        }
+    }
+}

@@ -1,0 +1,279 @@
+//! Device-free synthetic tests for Issue #107 slice 107.6 (realtime pitch + scoring wiring).
+//! A synthetic sine only: no accuracy, latency or audibility claim is made here.
+
+use open_karaoke_core::audio_clock::{
+    ClockAnchor, ClockDomain, ClockEpoch, ClockSession, LatencyCalibration,
+};
+use open_karaoke_core::audio_engine::TimestampedMicrophoneSample;
+use open_karaoke_core::karaoke_session::{
+    CommandEnvelope, DowngradeReason, EventOrigin, KaraokeCommand, KaraokeSessionRegistry,
+    ScoreEligibility, ScoringMode, SessionSnapshot,
+};
+use open_karaoke_core::live_scoring::{
+    CreditSink, Finality, LiveScorer, LiveScoringError, RegistryCredit,
+};
+use open_karaoke_core::scoring::estimator::{PitchEstimator, YinConfig, YinEstimator};
+use open_karaoke_core::scoring::{FrameOutcome, ScoringConfig, ScoringSession};
+use open_karaoke_core::song_data::{Note, NotesDocument};
+use uuid::Uuid;
+
+const DURATION: u64 = 48_000 * 10;
+
+/// { 責務: [A3(220 Hz, MIDI 57)の1ノート譜面を返す] }
+fn notes() -> NotesDocument {
+    NotesDocument {
+        format_version: 1,
+        analysis_version: 1,
+        notes: vec![Note {
+            id: "a3".to_owned(),
+            start_sample: 9_600,
+            end_sample: 33_600,
+            midi_note: 57,
+            pitch_confidence: Some(0.9),
+            lyric_segment_id: None,
+        }],
+    }
+}
+
+/// { 責務: [capture位置 `stream_base` がsong 0に対応するCapture anchorの時計を作る] }
+fn clock(stream_base: u64) -> ClockSession {
+    let mut clock = ClockSession::default();
+    clock
+        .bind(ClockAnchor {
+            epoch: clock.epoch(),
+            domain: ClockDomain::Capture,
+            stream_sample: stream_base,
+            song_sample: 0,
+            drift_ppm: 0,
+            latency: LatencyCalibration::Unknown,
+        })
+        .unwrap();
+    clock
+}
+
+/// { 責務: [無音→220 Hz正弦波→無音の1回分のmic sampleを、`base`から始まる位置で作る] }
+#[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+fn sing(epoch: ClockEpoch, base: u64) -> Vec<TimestampedMicrophoneSample> {
+    (0..40_000_u64)
+        .map(|offset| {
+            let voiced = (9_600..33_600).contains(&offset);
+            TimestampedMicrophoneSample {
+                epoch,
+                stream_sample: base + offset,
+                sample: if voiced {
+                    (0.3 * (std::f64::consts::TAU * 220.0 * offset as f64 / 48_000.0).sin()) as f32
+                } else {
+                    0.0
+                },
+            }
+        })
+        .collect()
+}
+
+/// { 責務: [採点器を作る(YIN + A3譜面)] }
+fn scorer(epoch: ClockEpoch) -> LiveScorer<YinEstimator> {
+    let estimator = YinEstimator::new(YinConfig::default()).unwrap();
+    let session = ScoringSession::new(
+        &notes(),
+        ScoringConfig::default(),
+        estimator.version(),
+        epoch,
+    )
+    .unwrap();
+    LiveScorer::new(estimator, session)
+}
+
+/// { 責務: [Playing状態のセッションを登録簿に作り、(登録簿, instance, snapshot)を返す] }
+fn playing(mode: ScoringMode) -> (KaraokeSessionRegistry, Uuid, SessionSnapshot) {
+    let instance = Uuid::new_v4();
+    let mut reg = KaraokeSessionRegistry::new(instance);
+    let snap = reg.create(Uuid::new_v4(), DURATION, mode).unwrap();
+    assert!(
+        reg.session_mut(snap.session_id)
+            .unwrap()
+            .finish_preparing(Ok(()))
+    );
+    let snap = command(&mut reg, instance, snap.session_id, KaraokeCommand::Play);
+    (reg, instance, snap)
+}
+
+/// { 責務: [現revisionでコマンドを送り、新しいsnapshotを返す] }
+fn command(
+    reg: &mut KaraokeSessionRegistry,
+    instance: Uuid,
+    session_id: Uuid,
+    command: KaraokeCommand,
+) -> SessionSnapshot {
+    let current = reg.session_mut(session_id).unwrap().snapshot();
+    reg.execute(CommandEnvelope {
+        core_instance_id: instance,
+        session_id,
+        command_id: Uuid::new_v4(),
+        expected_revision: current.state_revision,
+        command,
+    })
+    .unwrap()
+    .snapshot
+}
+
+/// { 責務: [snapshotから台帳の出所を作る] }
+fn origin(instance: Uuid, snap: &SessionSnapshot) -> EventOrigin {
+    EventOrigin {
+        core_instance_id: instance,
+        session_id: snap.session_id,
+        epoch: snap.transport_epoch,
+    }
+}
+
+/// { 責務: [1回分を流し、新規加点sample数の合計と受理frame数を返す] }
+fn run(
+    scorer: &mut LiveScorer<YinEstimator>,
+    clock: &ClockSession,
+    sink: &mut impl CreditSink,
+    samples: &[TimestampedMicrophoneSample],
+) -> (u64, u64) {
+    let (mut fresh, mut accepted) = (0, 0);
+    for sample in samples {
+        if let Some(frame) = scorer.push(clock, sink, *sample).unwrap() {
+            fresh += frame.fresh_samples;
+            accepted += u64::from(matches!(frame.outcome, FrameOutcome::Accepted(_)));
+        }
+    }
+    (fresh, accepted)
+}
+
+#[test]
+fn practice_results_are_provisional_and_whole_song_results_are_final() {
+    let (mut practice, instance, snap) = playing(ScoringMode::Practice);
+    let clock = clock(0);
+    let mut scorer = scorer(clock.epoch());
+    let mut sink = RegistryCredit {
+        registry: &mut practice,
+        origin: origin(instance, &snap),
+    };
+    let (fresh, accepted) = run(&mut scorer, &clock, &mut sink, &sing(clock.epoch(), 0));
+    assert!(accepted > 0 && fresh > 0);
+    let result = scorer.finish(snap.score_eligibility);
+    assert_eq!(snap.score_eligibility, ScoreEligibility::Practice);
+    assert_eq!(result.finality, Finality::Provisional);
+    assert!(result.result.notes[0].pitch.unwrap().score > 0.99);
+
+    let (mut whole, instance, snap) = playing(ScoringMode::WholeSong);
+    let clock = clock_for_whole();
+    let mut scorer = scorer_for(&clock);
+    let mut sink = RegistryCredit {
+        registry: &mut whole,
+        origin: origin(instance, &snap),
+    };
+    run(&mut scorer, &clock, &mut sink, &sing(clock.epoch(), 0));
+    assert_eq!(snap.score_eligibility, ScoreEligibility::WholeSong);
+    assert_eq!(
+        scorer.finish(snap.score_eligibility).finality,
+        Finality::Final
+    );
+}
+
+/// { 責務: [通し歌唱用の時計(stream 0がsong 0)] }
+fn clock_for_whole() -> ClockSession {
+    clock(0)
+}
+
+/// { 責務: [時計の現epochで採点器を作る] }
+fn scorer_for(clock: &ClockSession) -> LiveScorer<YinEstimator> {
+    scorer(clock.epoch())
+}
+
+#[test]
+fn seeking_back_and_resinging_gives_one_result_per_slot_and_no_double_credit() {
+    let (mut reg, instance, snap) = playing(ScoringMode::WholeSong);
+    let mut clock = clock(0);
+    let mut scorer = scorer(clock.epoch());
+    let (first_fresh, first_accepted) = {
+        let mut sink = RegistryCredit {
+            registry: &mut reg,
+            origin: origin(instance, &snap),
+        };
+        run(&mut scorer, &clock, &mut sink, &sing(clock.epoch(), 0))
+    };
+    assert!(first_fresh > 0 && first_accepted > 0);
+
+    // 曲頭へシークして歌い直す: 資格は格下げ、新しいtransport epochと時計epochへ切り替える。
+    let snap = command(
+        &mut reg,
+        instance,
+        snap.session_id,
+        KaraokeCommand::Seek { song_sample: 0 },
+    );
+    assert_eq!(
+        snap.score_eligibility,
+        ScoreEligibility::Downgraded(DowngradeReason::Seek)
+    );
+    let stale_clock_epoch = clock.epoch();
+    let new_epoch = clock.begin_new_epoch().unwrap();
+    clock
+        .bind(ClockAnchor {
+            epoch: new_epoch,
+            domain: ClockDomain::Capture,
+            stream_sample: 100_000,
+            song_sample: 0,
+            drift_ppm: 0,
+            latency: LatencyCalibration::Unknown,
+        })
+        .unwrap();
+    scorer.begin_epoch(new_epoch).unwrap();
+    let mut sink = RegistryCredit {
+        registry: &mut reg,
+        origin: origin(instance, &snap),
+    };
+
+    // 旧epochのPCMは採点にも台帳にも入らない。
+    let old = sing(stale_clock_epoch, 50_000);
+    let mut stale = 0;
+    for sample in &old {
+        if let Some(frame) = scorer.push(&clock, &mut sink, *sample).unwrap() {
+            assert_eq!(frame.outcome, FrameOutcome::StaleEpochDropped);
+            assert_eq!(frame.fresh_samples, 0);
+            stale += 1;
+        }
+    }
+    assert!(stale > 0);
+
+    let (second_fresh, second_accepted) =
+        run(&mut scorer, &clock, &mut sink, &sing(new_epoch, 100_000));
+    assert_eq!(
+        second_fresh, 0,
+        "re-singing credited the same samples twice"
+    );
+    assert!(second_accepted > 0);
+    let result = scorer.finish(snap.score_eligibility);
+    assert_eq!(result.finality, Finality::Provisional);
+    assert_eq!(result.result.notes.len(), 1);
+    assert!(result.result.notes[0].coverage <= 1.0);
+    assert!(result.result.notes[0].pitch.unwrap().score > 0.99);
+}
+
+#[test]
+fn credit_is_rejected_while_not_playing_and_the_ledger_is_unchanged() {
+    let (mut reg, instance, snap) = playing(ScoringMode::Practice);
+    let paused = command(&mut reg, instance, snap.session_id, KaraokeCommand::Pause);
+    let clock = clock(0);
+    let mut scorer = scorer(clock.epoch());
+    let mut sink = RegistryCredit {
+        registry: &mut reg,
+        origin: origin(instance, &paused),
+    };
+    let mut rejected = None;
+    for sample in sing(clock.epoch(), 0) {
+        match scorer.push(&clock, &mut sink, sample) {
+            Err(error) => {
+                rejected = Some(error);
+                break;
+            }
+            Ok(_) => {}
+        }
+    }
+    assert!(
+        matches!(rejected, Some(LiveScoringError::Credit(_))),
+        "{rejected:?}"
+    );
+}
