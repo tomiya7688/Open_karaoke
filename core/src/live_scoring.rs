@@ -10,6 +10,7 @@ use crate::{
     audio_clock::{ClockEpoch, ClockError, ClockSession, LatencyCalibration},
     audio_engine::{AudioIo, TimestampedMicrophoneSample},
     karaoke_session::{EventOrigin, KaraokeError, KaraokeSessionRegistry, ScoreEligibility},
+    karaoke_session_api::KaraokeSessionHost,
     scoring::{
         FrameOutcome, ScoreResult, ScoringError, ScoringSession,
         estimator::{PitchEstimator, map_capture_frame},
@@ -67,6 +68,32 @@ impl CreditSink for RegistryCredit<'_> {
     /// Propagates the registry rejection.
     fn credit(&mut self, start: u64, end: u64) -> Result<Vec<(u64, u64)>, KaraokeError> {
         self.registry.credit(self.origin, start, end)
+    }
+}
+
+/// {
+///   責務: [`HostCredit`: Controllerと同じ`KaraokeSessionHost`経由で加点する`CreditSink`]
+///   フィールド: [host: 歌唱セッションhost, origin: 出所(instance/session/epoch)]
+///   補足: [lockは1回の登録の間だけ保持する。長い処理や音声callbackでは使わない]
+/// }
+pub struct HostCredit<'a> {
+    pub host: &'a KaraokeSessionHost,
+    pub origin: EventOrigin,
+}
+
+impl CreditSink for HostCredit<'_> {
+    /// {
+    ///   責務: [credit: hostへ委譲する]
+    ///   処理: [1: `KaraokeSessionHost::credit`を呼ぶ]
+    ///   引数: [start, end]
+    ///   戻り値: [新規区間]
+    ///   エラー: [hostの拒否]
+    /// }
+    ///
+    /// # Errors
+    /// Propagates the host rejection.
+    fn credit(&mut self, start: u64, end: u64) -> Result<Vec<(u64, u64)>, KaraokeError> {
+        self.host.credit(self.origin, start, end)
     }
 }
 
@@ -249,7 +276,7 @@ impl<E: PitchEstimator> LiveScorer<E> {
     ///   引数: [source: mic源, clock: 現epochの時計, credit: 加点台帳, chunk: 1回に読む件数, max_samples: 1回のpumpの読取上限]
     ///   戻り値: [`Result<PumpReport, LiveScoringError>`]
     ///   エラー: [`push`のエラー。その時点までの読取済みsampleは戻らない(呼び出し側がepoch再同期する)]
-    ///   補足: [audio callbackからは呼ばない。確保は初回のchunk bufferのみ]
+    ///   補足: [audio callbackからは呼ばない。確保はpump呼出しごとにchunk buffer1つのみ]
     /// }
     ///
     /// # Errors

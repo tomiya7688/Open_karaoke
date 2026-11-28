@@ -344,3 +344,81 @@ fn pump_on_empty_source_does_nothing() {
         .unwrap();
     assert_eq!(report, PumpReport::default());
 }
+
+/// { 責務: [曲長だけを返す曲源] }
+struct OneSong;
+
+impl open_karaoke_core::karaoke_controller::SongSource for OneSong {
+    fn open(
+        &self,
+        _song_id: Uuid,
+    ) -> Result<open_karaoke_core::karaoke_controller::PreparedSong, String> {
+        Ok(open_karaoke_core::karaoke_controller::PreparedSong {
+            duration_samples: DURATION,
+        })
+    }
+}
+
+/// { 責務: [常に借りられるデバイス貸出] }
+struct FreeLeases;
+struct Lease;
+impl open_karaoke_core::karaoke_controller::DeviceLease for Lease {}
+impl open_karaoke_core::karaoke_controller::DeviceLeaseProvider for FreeLeases {
+    fn acquire(
+        &self,
+        _s: Uuid,
+    ) -> Result<Box<dyn open_karaoke_core::karaoke_controller::DeviceLease>, String> {
+        Ok(Box::new(Lease))
+    }
+}
+
+#[test]
+fn pump_credits_through_the_controller_host_and_stops_after_a_stream_error() {
+    use open_karaoke_core::{
+        karaoke_controller::KaraokeSessionController, karaoke_session_api::KaraokeSessionHost,
+        live_scoring::HostCredit,
+    };
+    let instance = Uuid::new_v4();
+    let host = KaraokeSessionHost::new(instance);
+    let controller = KaraokeSessionController::new(
+        host.clone(),
+        std::sync::Arc::new(OneSong),
+        std::sync::Arc::new(FreeLeases),
+    );
+    let ready = controller
+        .start(Uuid::new_v4(), ScoringMode::WholeSong)
+        .unwrap();
+    let playing = host
+        .execute(CommandEnvelope {
+            core_instance_id: instance,
+            session_id: ready.session_id,
+            command_id: Uuid::new_v4(),
+            expected_revision: ready.state_revision,
+            command: KaraokeCommand::Play,
+        })
+        .unwrap()
+        .snapshot;
+    let clock = clock(0);
+    let epoch = clock.epoch();
+    let samples = sing(epoch, 0);
+    let mic = FakeMic {
+        samples: samples.clone(),
+        next: 0.into(),
+    };
+    let mut sink = HostCredit {
+        host: &host,
+        origin: origin(instance, &playing),
+    };
+    let mut live = scorer(epoch);
+    let report = live.pump(&mic, &clock, &mut sink, 512, 20_000).unwrap();
+    assert!(report.fresh_samples > 0, "hostの台帳へ加点される");
+
+    controller
+        .stream_error(origin(instance, &playing), "stream_lost")
+        .unwrap();
+    let error = live.pump(&mic, &clock, &mut sink, 512, 20_000).unwrap_err();
+    assert!(
+        matches!(error, LiveScoringError::Credit(_)),
+        "中断後は加点を拒否する: {error:?}"
+    );
+}

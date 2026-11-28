@@ -211,6 +211,27 @@ impl KaraokeSessionHost {
     }
 
     /// {
+    ///   責務: [`credit`: 出所を検証して加点区間を登録する(採点workerからControllerと同じ入口で呼ぶ)]
+    ///   処理: [1: `mutate`でlockを得て台帳へ登録する, 2: 生じたイベントを配信する]
+    ///   引数: [origin: instance/session/epoch, start/end: 曲上の半開区間]
+    ///   戻り値: [`Result<Vec<(u64, u64)>, KaraokeError>`: 新規に加点できた区間]
+    ///   エラー: [`StaleInstance` `SessionNotFound`と台帳の拒否。失敗時は台帳もイベントも変わらない]
+    /// }
+    ///
+    /// # Errors
+    /// Propagates the registry/session rejection.
+    pub fn credit(
+        &self,
+        origin: EventOrigin,
+        start: u64,
+        end: u64,
+    ) -> Result<Vec<(u64, u64)>, KaraokeError> {
+        self.mutate(origin.session_id, |registry| {
+            registry.credit(origin, start, end)
+        })
+    }
+
+    /// {
     ///   責務: [`report_presented`: 提示済み位置を報告する(Controller用。クライアントAPIには無い)]
     ///   引数: [origin, presented_song_sample]
     ///   戻り値: [`Result<SessionSnapshot, KaraokeError>`]
