@@ -61,6 +61,70 @@ def aggregate_units(text: str, characters: list[dict], kind: str, segment_id: st
     return units
 
 
+def read_segment_audio(audio, start: int, end: int) -> tuple[Any, list[str], bool]:
+    """
+    {
+      責務: [read_segment_audio: 区間の音声を整列用のモノ信号にする。再整列と共有する唯一の読取]
+      処理: [
+        1: 48 kHzの整数sample範囲を読み、短い読取は拒否,
+        2: ステレオを平均してモノ化,
+        3: 平均で消える(逆位相)音は左チャンネルへ退避しflagを残す
+      ]
+      引数: [audio: soundfile.SoundFile(48 kHz float), start/end: 半開sample範囲]
+      戻り値: [(mono信号, flag一覧, 無音でないか)]
+      エラー: [ServiceError(invalid_audio): 範囲外・読取不足]
+    }
+    """
+    import numpy as np
+
+    if not 0 <= start < end <= audio.frames:
+        raise ServiceError("invalid_audio", "Segment is outside the audio")
+    audio.seek(start)
+    samples = audio.read(end - start, dtype="float32", always_2d=True)
+    if len(samples) != end - start:
+        raise ServiceError("invalid_audio", "Truncated audio")
+    if not np.isfinite(samples).all():
+        raise ServiceError("invalid_audio", "Audio contains NaN or infinity")
+    mono, flags = samples.mean(axis=1), []
+    non_silent = float(np.max(np.abs(samples))) > 1e-8
+    if non_silent and float(np.max(np.abs(mono))) <= 1e-8:
+        mono = samples[:, 0].copy()
+        flags.append("left_channel_phase_cancellation")
+    return mono, flags, non_silent
+
+
+def needs_inference(mono, non_silent: bool, text: str) -> bool:
+    """
+    {
+      責務: [needs_inference: 推論が必要か(無音・短すぎ・整列できる文字無しでは行わない)]
+      処理: [1: 無音でなく1200 sample以上で、整列できる文字があるか判定する]
+      引数: [mono: モノ信号, non_silent: 無音でないか, text: 歌詞文字列]
+      戻り値: [bool]
+    }
+    """
+    return non_silent and len(mono) >= 1200 and bool(normalized_chars(text))
+
+
+def segment_emissions(backend, mono):
+    """
+    {
+      責務: [segment_emissions: モノ信号を16 kHzへ落としてCTC emissionを得る。初回と再整列で共通]
+      処理: [1: 1:3でリサンプル, 2: backendのemissionsを呼ぶ]
+      引数: [backend: 準備済みのCTC backend, mono: 48 kHzのモノ信号]
+      戻り値: [emission(log確率)]
+    }
+    """
+    try:
+        import numpy as np
+        from scipy.signal import resample_poly
+    except ImportError as error:
+        raise ServiceError(
+            "dependency_missing", "Install the analysis alignment extra", 503
+        ) from error
+
+    return backend.emissions(resample_poly(mono, 1, 3).astype(np.float32))
+
+
 def align_segment(
     segment: dict,
     emissions,
@@ -163,8 +227,8 @@ class AlignmentAdapter:
             raise ServiceError("input_required", "A normalized vocals WAV is required")
         try:
             import numpy as np
+            import scipy.signal  # noqa: F401  依存の有無だけを確認する
             import soundfile as sf
-            from scipy.signal import resample_poly
         except ImportError as error:
             raise ServiceError(
                 "dependency_missing", "Install the analysis alignment extra", 503
@@ -221,23 +285,14 @@ class AlignmentAdapter:
                     for index, segment in enumerate(original["segments"]):
                         context.checkpoint()
                         start, end = segment["start_sample"], segment["end_sample"]
-                        audio.seek(start)
-                        samples = audio.read(end - start, dtype="float32", always_2d=True)
-                        if len(samples) != end - start:
-                            raise ServiceError("invalid_audio", "Truncated audio")
-                        mono, emissions, flags = samples.mean(axis=1), None, []
-                        non_silent = float(np.max(np.abs(samples))) > 1e-8
-                        if non_silent and float(np.max(np.abs(mono))) <= 1e-8:
-                            mono = samples[:, 0].copy()
-                            flags.append("left_channel_phase_cancellation")
-                        if non_silent and len(mono) >= 1200 and normalized_chars(segment["text"]):
+                        mono, flags, non_silent = read_segment_audio(audio, start, end)
+                        emissions = None
+                        if needs_inference(mono, non_silent, segment["text"]):
                             if not prepared:
                                 backend.prepare(context, options)
                                 prepared = True
                             context.checkpoint()
-                            emissions = backend.emissions(
-                                resample_poly(mono, 1, 3).astype(np.float32)
-                            )
+                            emissions = segment_emissions(backend, mono)
                             context.checkpoint()
                             inference_count += 1
                         line = align_segment(
