@@ -80,6 +80,19 @@ Canonical timing confidence remains null; CTC emission scores are diagnostic val
 not calibrated probabilities of accurate timing. The 0.05 threshold is a heuristic,
 not a singing-quality calibration.
 
+Optional `substitute_unsupported` (default off; when off the key is dropped so
+artifacts and fingerprints stay byte-identical): a character missing from the
+vocabulary may be looked up as the **same sound in another notation** only — the
+hiragana/katakana counterpart (e.g. `ぷ`→`プ`, `ゔ`→`ヴ`), tried first, and only
+then a small table of modern homophones (`ぢ`→`じ`, `づ`→`ず`, `ゐ`→`い`, `ゑ`→`え`,
+`ゎ`→`わ`, and the katakana forms). A different sound (e.g. `ぷ`→`ぶ`) is never
+substituted. The canonical text, `char`, offsets and `words` keep the original
+character; the character records `substituted_as` and the line gets the flag
+`unsupported_characters_substituted`. The initial alignment and the joint
+re-alignment (#108.4b) share one helper, so they cannot disagree. Substitution
+does not claim the alignment is correct; characters still unresolved keep the
+`out_of_vocabulary` rejection.
+
 Reference mapping is bounded monotonic character matching, not phonetic matching.
 The unmodified reference and ASR are preserved along with equal/replace/insert/delete
 spans. Reference lines receive timing only when all normalized characters map to
