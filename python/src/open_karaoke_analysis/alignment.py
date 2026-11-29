@@ -34,6 +34,47 @@ class AlignmentOptions(BaseModel):
     min_token_score: float = Field(default=0.05, ge=0, le=1)
     analysis_version: int = Field(default=1, ge=1, le=4_294_967_295)
     joint_realign: bool = False
+    substitute_unsupported: bool = False
+
+
+# 語彙に無い仮名の、発音が同じとみなせる代替(現代仮名遣いで同音)。書記だけが違う。
+HOMOPHONES = {
+    "ぢ": "じ", "づ": "ず", "ゐ": "い", "ゑ": "え", "ゎ": "わ",
+    "ヂ": "ジ", "ヅ": "ズ", "ヰ": "イ", "ヱ": "エ", "ヮ": "ワ", "ヲ": "オ",
+}  # fmt: skip
+
+
+def token_char(char: str, vocabulary: dict, substitute: bool) -> tuple[str, bool] | None:
+    """
+    {
+      責務: [token_char: CTCの語彙で引く文字を決める。語彙外は同じ音の別表記だけに置き換える]
+      処理: [
+        1: 語彙内ならそのまま,
+        2: 置換が無効なら解決不能,
+        3: かな種の入替→同音表の順に語彙内の候補を探す
+      ]
+      引数: [char: 正規化後の1文字, vocabulary: 語彙, substitute: 置換を許すか]
+      戻り値: [(語彙で引く文字, 置換したか)。解決できなければNone]
+      補足: [
+        音が違う文字(例: ぷ→ぶ)には置き換えない。
+        置換は表記上の同一性だけで、整列の正しさは保証しない
+      ]
+    }
+    """
+    if char in vocabulary:
+        return char, False
+    if not substitute:
+        return None
+    code = ord(char)
+    swapped = None
+    if 0x3041 <= code <= 0x3096:
+        swapped = chr(code + 0x60)
+    elif 0x30A1 <= code <= 0x30F6:
+        swapped = chr(code - 0x60)
+    for candidate in (swapped, HOMOPHONES.get(char)):
+        if candidate is not None and candidate in vocabulary:
+            return candidate, True
+    return None
 
 
 def aggregate_units(text: str, characters: list[dict], kind: str, segment_id: str) -> list[dict]:
@@ -157,16 +198,32 @@ def align_segment(
         reason = "digital_silence_or_too_short"
     elif len(chars) > 512:
         reason = "text_window_too_large"
-    elif any(char["char"] not in vocabulary for char in chars):
+    elif any(
+        token_char(c["char"], vocabulary, options.get("substitute_unsupported", False)) is None
+        for c in chars
+    ):
         # Do not silently discard unknown letters and force the remainder across their audio.
         reason = "out_of_vocabulary"
         line["unsupported_characters"] = sorted(
-            {c["char"] for c in chars if c["char"] not in vocabulary}
+            {
+                c["char"]
+                for c in chars
+                if token_char(c["char"], vocabulary, options.get("substitute_unsupported", False))
+                is None
+            }
         )
     else:
-        spans = align_tokens(
-            emissions, [vocabulary[c["char"]] for c in chars], blank_id, context.checkpoint
-        )
+        tokens = []
+        for char in chars:
+            resolved, changed = token_char(
+                char["char"], vocabulary, options.get("substitute_unsupported", False)
+            )
+            tokens.append(vocabulary[resolved])
+            if changed:
+                char["substituted_as"] = resolved
+        if any("substituted_as" in c for c in chars):
+            line["flags"].append("unsupported_characters_substituted")
+        spans = align_tokens(emissions, tokens, blank_id, context.checkpoint)
         if spans is None:
             reason = "no_ctc_path"
         else:
@@ -230,9 +287,10 @@ class AlignmentAdapter:
         parsed = validate_adapter_options(
             AlignmentOptions, options, "Invalid lyric alignment options"
         )
-        if not parsed.get("joint_realign"):
-            # 既定(無効)の時はキーごと除き、成果物・指紋を従来とバイト単位で同一に保つ。
-            parsed.pop("joint_realign", None)
+        for flag in ("joint_realign", "substitute_unsupported"):
+            if not parsed.get(flag):
+                # 既定(無効)の時はキーごと除き、成果物・指紋を従来とバイト単位で同一に保つ。
+                parsed.pop(flag, None)
         return parsed
 
     def analyze(self, context: AnalysisContext, options: dict[str, Any]) -> list[str]:

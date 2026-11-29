@@ -76,8 +76,34 @@ def _by_score(rows: list[tuple[float, float]]) -> list[dict]:
     return table
 
 
+def _signed(errors: list[float]) -> dict:
+    """
+    {
+      責務: [_signed: 符号つき誤差(ms)の偏りを示す。正は参照より遅い、負は早い]
+      処理: [1: 中央値と平均, 2: 負(早い)の割合, 3: 分位点を求める]
+      引数: [errors: 符号つき誤差(ms)]
+      戻り値: [集計dict。空なら件数0のみ]
+    }
+    """
+    if not errors:
+        return {"n": 0}
+    values = sorted(errors)
+    return {
+        "n": len(values),
+        "median_ms": round(statistics.median(values)),
+        "mean_ms": round(statistics.fmean(values)),
+        "p10_ms": round(_quantile(values, 0.1)),
+        "p90_ms": round(_quantile(values, 0.9)),
+        "share_early": round(sum(x < 0 for x in values) / len(values), 3),
+    }
+
+
 def evaluate(
-    corpus: Path, reference: dict, work: Path, substitute: dict[str, str] | None = None
+    corpus: Path,
+    reference: dict,
+    work: Path,
+    substitute: dict[str, str] | None = None,
+    product_substitution: bool = False,
 ) -> dict:
     """
     {
@@ -89,7 +115,8 @@ def evaluate(
       ]
       引数: [
         corpus: PJS展開先, reference: pjs_referenceの出力のsongs, work: モデル置き場兼作業場所,
-        substitute: 語彙外の仮名を1文字ずつ置き換える対応(測定用。省略時は置換しない)
+        substitute: 語彙外の仮名を1文字ずつ置き換える対応(測定用。省略時は置換しない),
+        product_substitution: 製品の`substitute_unsupported`(同音の別表記への置換)を有効にするか
       ]
       戻り値: [曲ごとの結果と全体の集計]
       副作用: [workへ一時ファイルを書く。モデルが無ければ取得を試みる]
@@ -104,6 +131,7 @@ def evaluate(
 
     adapter = AlignmentAdapter()
     songs, starts, ends, scored_rows, end_rows = {}, [], [], [], []
+    next_start_errors: list[float] = []
     for name in sorted(reference):
         audio, rate = sf.read(corpus / name / f"{name}_song.wav", dtype="float32")
         sf.write(work / "vocals.wav", audio, rate, subtype="FLOAT")
@@ -123,7 +151,12 @@ def evaluate(
         )
         try:
             written = adapter.analyze(
-                context, adapter.validate_options({"lyrics_artifact": "lyrics.json"})
+                context,
+                adapter.validate_options(
+                    {"lyrics_artifact": "lyrics.json", "substitute_unsupported": True}
+                    if product_substitution
+                    else {"lyrics_artifact": "lyrics.json"}
+                ),
             )
         except ServiceError as error:
             songs[name] = {"error": error.detail.code}
@@ -141,6 +174,16 @@ def evaluate(
             spans[index] = (min(a, span["start_sample"]), max(b, span["end_sample"]))
             if char.get("score") is not None:
                 scores[index] = min(scores.get(index, 1.0), char["score"])
+        for index, (_, _b) in spans.items():
+            # 参照上で直後の音節と隙間なく続く音節は、「終了=次の音節の開始」で比べる。
+            following = spans.get(index + 1)
+            gap = (
+                units[index + 1]["start_sample"] - units[index]["end_sample"]
+                if index + 1 < len(units)
+                else None
+            )
+            if following is not None and gap is not None and 0 <= gap <= 960:
+                next_start_errors.append((following[0] - units[index]["end_sample"]) / 48)
         for index, (a, b) in spans.items():
             starts.append((a - units[index]["start_sample"]) / 48)
             ends.append((b - units[index]["end_sample"]) / 48)
@@ -163,6 +206,10 @@ def evaluate(
             "aligned_chars": sum(s["aligned_chars"] for s in scored),
             "total_chars": sum(s["chars"] for s in scored),
             "start": _summary(starts),
+            "start_signed": _signed(starts),
+            "end_signed": _signed(ends),
+            "end_as_next_start": _summary(next_start_errors),
+            "end_as_next_start_signed": _signed(next_start_errors),
             "end": _summary(ends),
             "start_error_by_min_char_score": _by_score(scored_rows),
             "end_error_by_min_char_score": _by_score(end_rows),
@@ -177,7 +224,8 @@ def main(argv: list[str] | None = None) -> int:
       処理: [1: 引数を読む, 2: 参照を読む, 3: 評価する, 4: JSONを書き集計を表示する]
       引数: [
         argv: corpus(展開先), reference(pjs_referenceの出力), output,
-        --work(作業場所), --substitute(語彙外の仮名の置換)
+        --work(作業場所), --substitute(語彙外の仮名の置換),
+        --product-substitution(製品の同音置換を有効にする)
       ]
       戻り値: [終了コード(0)]
       副作用: [出力JSONとworkへの書込み、モデル取得]
@@ -188,6 +236,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("reference", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--work", type=Path, default=None)
+    parser.add_argument(
+        "--product-substitution", action="store_true", help="製品の substitute_unsupported を使う"
+    )
     parser.add_argument(
         "--substitute", default="", help="語彙外の仮名の置換。例: ぃ=い,ぇ=え,ぉ=お,ぷ=ぶ"
     )
@@ -201,7 +252,9 @@ def main(argv: list[str] | None = None) -> int:
     reference = json.loads(arguments.reference.read_text(encoding="utf-8"))["songs"]
     work = arguments.work or Path(tempfile.mkdtemp(prefix="pjs-eval-"))
     work.mkdir(parents=True, exist_ok=True)
-    result = evaluate(arguments.corpus, reference, work, substitute or None)
+    result = evaluate(
+        arguments.corpus, reference, work, substitute or None, arguments.product_substitution
+    )
     arguments.output.parent.mkdir(parents=True, exist_ok=True)
     arguments.output.write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
     print(json.dumps(result["summary"], ensure_ascii=False, indent=1))
