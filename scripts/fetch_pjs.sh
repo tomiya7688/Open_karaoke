@@ -6,8 +6,8 @@ set -euo pipefail
 dest="${1:-datasets/pjs}"
 file_id="1hPHwOkSe2Vnq6hXrhVtzNskJjVMQmvN_"
 expected="683c00253ee35a62d50de0375bb9d8e003a74338d4ce3495ac3f7ad096abc1ca"
-mkdir -p "$dest"
 root="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+# 現在のディレクトリ基準で絶対化し、検査してから作成する(拒否した場所を作らない)。
 resolved="$(realpath -m "$dest")"
 if [ -n "$root" ]; then
   case "$resolved" in
@@ -15,6 +15,8 @@ if [ -n "$root" ]; then
     "$root"/*|"$root") echo "展開先はdatasets/配下か、リポジトリ外にしてください" >&2; exit 2 ;;
   esac
 fi
+mkdir -p "$resolved"
+dest="$resolved"
 zip="$dest/PJS_corpus_ver1.1.zip"
 if [ ! -f "$zip" ]; then
   # 一時ファイルへ取得してハッシュを確認してから置く(中断・案内ページの混入で壊れた物を残さない)。

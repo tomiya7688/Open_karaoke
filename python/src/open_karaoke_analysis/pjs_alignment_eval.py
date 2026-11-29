@@ -50,6 +50,32 @@ def _summary(errors: list[float]) -> dict:
     }
 
 
+SCORE_BINS = ((0.0, 0.01), (0.01, 0.05), (0.05, 0.2), (0.2, 0.5), (0.5, 1.0000001))
+
+
+def _by_score(rows: list[tuple[float, float]]) -> list[dict]:
+    """
+    {
+      責務: [_by_score: 音節の最小文字scoreごとに、開始誤差100 ms/300 ms以内の割合を集計する]
+      処理: [1: scoreの区間ごとに該当音節を集める, 2: 件数と割合・中央値を求める]
+      引数: [rows: (音節の最小文字score, 開始誤差ms)のlist]
+      戻り値: [区間ごとの集計のlist(件数0の区間も残す)]
+    }
+    """
+    table = []
+    for low, high in SCORE_BINS:
+        errors = [abs(e) for score, e in rows if low <= score < high]
+        entry = {"score_from": low, "score_to": min(high, 1.0), "n": len(errors)}
+        if errors:
+            entry.update(
+                median_ms=round(statistics.median(errors)),
+                within_100ms=round(sum(x <= 100 for x in errors) / len(errors), 3),
+                within_300ms=round(sum(x <= 300 for x in errors) / len(errors), 3),
+            )
+        table.append(entry)
+    return table
+
+
 def evaluate(corpus: Path, reference: dict, work: Path) -> dict:
     """
     {
@@ -72,7 +98,7 @@ def evaluate(corpus: Path, reference: dict, work: Path) -> dict:
     from .contracts import ServiceError
 
     adapter = AlignmentAdapter()
-    songs, starts, ends = {}, [], []
+    songs, starts, ends, scored_rows = {}, [], [], []
     for name in sorted(reference):
         audio, rate = sf.read(corpus / name / f"{name}_song.wav", dtype="float32")
         sf.write(work / "vocals.wav", audio, rate, subtype="FLOAT")
@@ -98,6 +124,7 @@ def evaluate(corpus: Path, reference: dict, work: Path) -> dict:
         line = json.loads((work / written[1]).read_text(encoding="utf-8"))["lines"][0]
         offsets = [sum(len(u["text"]) for u in units[:i]) for i in range(len(units))]
         spans: dict[int, tuple[int, int]] = {}
+        scores: dict[int, float] = {}
         for char in line["characters"]:
             span = char.get("observed_span")
             if span is None:
@@ -105,9 +132,13 @@ def evaluate(corpus: Path, reference: dict, work: Path) -> dict:
             index = max(i for i, o in enumerate(offsets) if char["char_start"] >= o)
             a, b = spans.get(index, (span["start_sample"], span["end_sample"]))
             spans[index] = (min(a, span["start_sample"]), max(b, span["end_sample"]))
+            if char.get("score") is not None:
+                scores[index] = min(scores.get(index, 1.0), char["score"])
         for index, (a, b) in spans.items():
             starts.append((a - units[index]["start_sample"]) / 48)
             ends.append((b - units[index]["end_sample"]) / 48)
+            if index in scores:
+                scored_rows.append((scores[index], starts[-1]))
         songs[name] = {
             "status": line["status"],
             "flags": line["flags"],
@@ -125,6 +156,7 @@ def evaluate(corpus: Path, reference: dict, work: Path) -> dict:
             "total_chars": sum(s["chars"] for s in scored),
             "start": _summary(starts),
             "end": _summary(ends),
+            "start_error_by_min_char_score": _by_score(scored_rows),
         },
     }
 
