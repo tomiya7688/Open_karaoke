@@ -21,3 +21,11 @@ def test_score_bins_split_errors_by_the_syllable_minimum_score():
     assert [row["n"] for row in table] == [1, 1, 0, 0, 2]
     assert table[0]["within_300ms"] == 0.0 and table[4]["within_100ms"] == 1.0
     assert "median_ms" not in table[2]
+
+
+def test_signed_summary_shows_which_direction_the_error_leans():
+    from open_karaoke_analysis.pjs_alignment_eval import _signed
+
+    result = _signed([-200, -100, 50])
+    assert result["share_early"] == 0.667 and result["median_ms"] == -100
+    assert _signed([]) == {"n": 0}

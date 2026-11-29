@@ -76,6 +76,28 @@ def _by_score(rows: list[tuple[float, float]]) -> list[dict]:
     return table
 
 
+def _signed(errors: list[float]) -> dict:
+    """
+    {
+      責務: [_signed: 符号つき誤差(ms)の偏りを示す。正は参照より遅い、負は早い]
+      処理: [1: 中央値と平均, 2: 負(早い)の割合, 3: 分位点を求める]
+      引数: [errors: 符号つき誤差(ms)]
+      戻り値: [集計dict。空なら件数0のみ]
+    }
+    """
+    if not errors:
+        return {"n": 0}
+    values = sorted(errors)
+    return {
+        "n": len(values),
+        "median_ms": round(statistics.median(values)),
+        "mean_ms": round(statistics.fmean(values)),
+        "p10_ms": round(_quantile(values, 0.1)),
+        "p90_ms": round(_quantile(values, 0.9)),
+        "share_early": round(sum(x < 0 for x in values) / len(values), 3),
+    }
+
+
 def evaluate(
     corpus: Path,
     reference: dict,
@@ -173,6 +195,8 @@ def evaluate(
             "aligned_chars": sum(s["aligned_chars"] for s in scored),
             "total_chars": sum(s["chars"] for s in scored),
             "start": _summary(starts),
+            "start_signed": _signed(starts),
+            "end_signed": _signed(ends),
             "end": _summary(ends),
             "start_error_by_min_char_score": _by_score(scored_rows),
             "end_error_by_min_char_score": _by_score(end_rows),
