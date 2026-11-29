@@ -37,7 +37,7 @@ pub fn enumerate_devices() -> Result<Vec<AudioDeviceInfo>, String> {
     platform::enumerate_devices()
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, all(target_os = "linux", feature = "virtual-audio")))]
 mod platform {
     use cpal::{
         BufferSize, Device, Host, SampleFormat, SampleRate, Stream, StreamConfig,
@@ -51,9 +51,35 @@ mod platform {
 
     use crate::mixer_control::MonitorMixer;
 
+    /// {
+    ///   責務: [host: 製品のCPAL hostを返す。Windowsは共有モードのWASAPI]
+    ///   処理: [1: WASAPI hostを開く]
+    ///   引数: []
+    ///   戻り値: [`Result<Host, String>`]
+    ///   エラー: [hostを開けない場合の診断]
+    /// }
+    #[cfg(windows)]
     fn host() -> Result<Host, String> {
         cpal::host_from_id(cpal::HostId::Wasapi).map_err(|error| error.to_string())
     }
+
+    /// {
+    ///   責務: [host: `virtual-audio`検査用に、ALSA(PulseAudioのplugin経由)の既定hostを返す]
+    ///   処理: [1: CPALの既定hostを返す]
+    ///   引数: []
+    ///   戻り値: [`Result<Host, String>`: Windows側と同じ形にそろえる(常にOk)]
+    ///   補足: [製品には含めない。仮想デバイスにはハードウェアが無く、遅延・精度の根拠にならない]
+    /// }
+    #[cfg(not(windows))]
+    #[allow(clippy::unnecessary_wraps)] // Windows側と同じResultの形にそろえる
+    fn host() -> Result<Host, String> {
+        Ok(cpal::default_host())
+    }
+
+    #[cfg(windows)]
+    const HOST_LABEL: &str = "wasapi";
+    #[cfg(not(windows))]
+    const HOST_LABEL: &str = "alsa-virtual";
 
     fn formats(
         device: &Device,
@@ -165,7 +191,7 @@ mod platform {
             supports_48khz: supports_48khz(&formats(device, direction)?),
             name,
             direction,
-            host: "wasapi".to_owned(),
+            host: HOST_LABEL.to_owned(),
         })
     }
 
@@ -393,7 +419,7 @@ mod platform {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, all(target_os = "linux", feature = "virtual-audio"))))]
 mod platform {
     use super::{AudioDeviceInfo, AudioIo, WasapiMode};
 

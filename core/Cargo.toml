@@ -18,6 +18,13 @@ uuid = { version = "1", features = ["v4", "serde"] }
 [target.'cfg(windows)'.dependencies]
 cpal = { version = "=0.16.0", default-features = false }
 
+# 開発・検査用: PulseAudioの仮想マイク/スピーカー経由でLinux上のcallback経路を試す。製品の配布には含めない。
+[target.'cfg(target_os = "linux")'.dependencies]
+cpal = { version = "=0.16.0", default-features = false, optional = true }
+
+[features]
+virtual-audio = ["dep:cpal"]
+
 [dev-dependencies]
 tempfile = "3"
 tower = { version = "0.5", features = ["util"] }
