@@ -1,0 +1,159 @@
+"""
+#42 PJS参照で、実モデルの歌詞整列(`AlignmentAdapter`)の時刻誤差を測る手動ツール。
+
+CIでは実行しない(モデル取得と実コーパスが要る)。歌声はGit管理外のdatasets/に置く。
+各曲の仮名の歌詞を1行として整列し、音節ごとの開始・終了の差(ms)を集計する。精度の保証ではなく、条件つきの測定値。
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import statistics
+import tempfile
+from pathlib import Path
+from threading import Event
+
+
+def _quantile(values: list[float], p: float) -> float:
+    """
+    {
+      責務: [_quantile: 昇順に並べた値のp分位(最近傍)を返す]
+      処理: [1: 位置を丸めて取り出す]
+      引数: [values: 昇順の値, p: 0〜1]
+      戻り値: [分位値]
+    }
+    """
+    return values[int((len(values) - 1) * p)]
+
+
+def _summary(errors: list[float]) -> dict:
+    """
+    {
+      責務: [_summary: 絶対誤差(ms)の件数・中央値・平均・p90・p95・閾値内割合を集計する]
+      処理: [1: 絶対値を昇順に並べる, 2: 統計を求める]
+      引数: [errors: 符号つき誤差(ms)]
+      戻り値: [集計dict。空なら件数0のみ]
+    }
+    """
+    values = sorted(abs(x) for x in errors)
+    if not values:
+        return {"n": 0}
+    return {
+        "n": len(values),
+        "median_ms": round(statistics.median(values)),
+        "mean_ms": round(statistics.fmean(values)),
+        "p90_ms": round(_quantile(values, 0.9)),
+        "p95_ms": round(_quantile(values, 0.95)),
+        "within_100ms": round(sum(x <= 100 for x in values) / len(values), 3),
+        "within_300ms": round(sum(x <= 300 for x in values) / len(values), 3),
+    }
+
+
+def evaluate(corpus: Path, reference: dict, work: Path) -> dict:
+    """
+    {
+      責務: [evaluate: 各曲を実モデルで整列し、参照との開始・終了の差を集計する]
+      処理: [
+        1: 曲の歌声をfloat32 WAVへ書き、仮名の歌詞を1区間として整列する,
+        2: 整列の観測区間(低scoreの文字も含む)を音節へ集め、参照区間との差を測る,
+        3: 失敗した曲は理由を残し、全体を集計する
+      ]
+      引数: [corpus: PJS展開先, reference: pjs_referenceの出力のsongs, work: モデル置き場兼作業場所]
+      戻り値: [曲ごとの結果と全体の集計]
+      副作用: [workへ一時ファイルを書く。モデルが無ければ取得を試みる]
+      エラー: [なし(曲ごとの失敗は結果へ記録)]
+    }
+    """
+    import soundfile as sf
+
+    from .adapters import AnalysisContext
+    from .alignment import AlignmentAdapter
+    from .contracts import ServiceError
+
+    adapter = AlignmentAdapter()
+    songs, starts, ends = {}, [], []
+    for name in sorted(reference):
+        audio, rate = sf.read(corpus / name / f"{name}_song.wav", dtype="float32")
+        sf.write(work / "vocals.wav", audio, rate, subtype="FLOAT")
+        units, text = reference[name]["units"], reference[name]["text"]
+        segment = {
+            "id": "line-1", "text": text, "start_sample": 0, "end_sample": len(audio),
+            "text_confidence": None, "timing_confidence": None, "source": "pjs",
+        }  # fmt: skip
+        document = {"format_version": 1, "analysis_version": 1, "segments": [segment]}
+        (work / "lyrics.json").write_text(
+            json.dumps(document, ensure_ascii=False), encoding="utf-8"
+        )
+        context = AnalysisContext(
+            work, f"out/{name}", work / "vocals.wav", Event(), lambda *_: None
+        )
+        try:
+            written = adapter.analyze(
+                context, adapter.validate_options({"lyrics_artifact": "lyrics.json"})
+            )
+        except ServiceError as error:
+            songs[name] = {"error": error.detail.code}
+            continue
+        line = json.loads((work / written[1]).read_text(encoding="utf-8"))["lines"][0]
+        offsets = [sum(len(u["text"]) for u in units[:i]) for i in range(len(units))]
+        spans: dict[int, tuple[int, int]] = {}
+        for char in line["characters"]:
+            span = char.get("observed_span")
+            if span is None:
+                continue
+            index = max(i for i, o in enumerate(offsets) if char["char_start"] >= o)
+            a, b = spans.get(index, (span["start_sample"], span["end_sample"]))
+            spans[index] = (min(a, span["start_sample"]), max(b, span["end_sample"]))
+        for index, (a, b) in spans.items():
+            starts.append((a - units[index]["start_sample"]) / 48)
+            ends.append((b - units[index]["end_sample"]) / 48)
+        songs[name] = {
+            "status": line["status"],
+            "flags": line["flags"],
+            "chars": len(line["characters"]),
+            "aligned_chars": sum(c["status"] == "aligned" for c in line["characters"]),
+        }
+    scored = [s for s in songs.values() if "chars" in s]
+    return {
+        "songs": songs,
+        "summary": {
+            "songs": len(songs),
+            "failed": sum("error" in s for s in songs.values()),
+            "lines_aligned": sum(s["status"] == "aligned" for s in scored),
+            "aligned_chars": sum(s["aligned_chars"] for s in scored),
+            "total_chars": sum(s["chars"] for s in scored),
+            "start": _summary(starts),
+            "end": _summary(ends),
+        },
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    """
+    {
+      責務: [main: PJS参照を実モデルで評価し、集計と曲ごとの結果をJSONへ書く]
+      処理: [1: 引数を読む, 2: 参照を読む, 3: 評価する, 4: JSONを書き集計を表示する]
+      引数: [argv: corpus(展開先), reference(pjs_referenceの出力), output, --work(モデル置き場)]
+      戻り値: [終了コード(0)]
+      副作用: [出力JSONとworkへの書込み、モデル取得]
+    }
+    """
+    parser = argparse.ArgumentParser(description="PJS参照で歌詞整列の時刻誤差を測る")
+    parser.add_argument("corpus", type=Path)
+    parser.add_argument("reference", type=Path)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--work", type=Path, default=None)
+    arguments = parser.parse_args(argv)
+    reference = json.loads(arguments.reference.read_text(encoding="utf-8"))["songs"]
+    work = arguments.work or Path(tempfile.mkdtemp(prefix="pjs-eval-"))
+    work.mkdir(parents=True, exist_ok=True)
+    result = evaluate(arguments.corpus, reference, work)
+    arguments.output.parent.mkdir(parents=True, exist_ok=True)
+    arguments.output.write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(json.dumps(result["summary"], ensure_ascii=False, indent=1))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
