@@ -175,7 +175,10 @@ def main(argv: list[str] | None = None) -> int:
     {
       責務: [main: PJS参照を実モデルで評価し、集計と曲ごとの結果をJSONへ書く]
       処理: [1: 引数を読む, 2: 参照を読む, 3: 評価する, 4: JSONを書き集計を表示する]
-      引数: [argv: corpus(展開先), reference(pjs_referenceの出力), output, --work, --substitute(語彙外の仮名の置換)]
+      引数: [
+        argv: corpus(展開先), reference(pjs_referenceの出力), output,
+        --work(作業場所), --substitute(語彙外の仮名の置換)
+      ]
       戻り値: [終了コード(0)]
       副作用: [出力JSONとworkへの書込み、モデル取得]
     }
@@ -189,12 +192,16 @@ def main(argv: list[str] | None = None) -> int:
         "--substitute", default="", help="語彙外の仮名の置換。例: ぃ=い,ぇ=え,ぉ=お,ぷ=ぶ"
     )
     arguments = parser.parse_args(argv)
+    substitute: dict[str, str] = {}
+    for item in filter(None, arguments.substitute.split(",")):
+        source, _, target = item.partition("=")
+        if len(source) != 1 or len(target) != 1:
+            parser.error(f"--substitute は「1文字=1文字」をカンマ区切りで指定してください: {item}")
+        substitute[source] = target
     reference = json.loads(arguments.reference.read_text(encoding="utf-8"))["songs"]
     work = arguments.work or Path(tempfile.mkdtemp(prefix="pjs-eval-"))
     work.mkdir(parents=True, exist_ok=True)
-    pairs = [item.split("=") for item in arguments.substitute.split(",") if item]
-    substitute = {a: b for a, b in pairs if len(a) == 1 and len(b) == 1} or None
-    result = evaluate(arguments.corpus, reference, work, substitute)
+    result = evaluate(arguments.corpus, reference, work, substitute or None)
     arguments.output.parent.mkdir(parents=True, exist_ok=True)
     arguments.output.write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
     print(json.dumps(result["summary"], ensure_ascii=False, indent=1))
