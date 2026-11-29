@@ -34,6 +34,27 @@
 - 関数: `build_quality_report`（組立）, `report_to_json`（正規直列化）, `report_from_json`（検証付き読込）, `assess_*`（信号→flag）。
 - JSON形: `{format_version, assessor, attempt, inputs[], stage_models[], flags[], playability, warning_codes[], report_sha256}`。`report_sha256` は当該キーを除いた正規JSONのSHA-256。
 
+## 実再解析（歌詞区間の重なりの共同再整列・108.4b）
+現在の解析が実際に出すflagは、歌詞区間の重なりによる`boundary_inconsistent`（alignment段）だけです。Whisper反復・整列被覆率は上流が公開するまで評価しません。したがって実再解析は、この1種類を対象にします。
+
+### 重なりの原因と再解析の考え方
+整列は歌詞区間（ASR区間）ごとに独立してCTCを解くため、隣り合う区間のASR窓が重なると、整列後の時刻も重なりえます。独立した解の組には順序の保証がありません。隣り合う2区間の文字列をつなげて1本のCTC経路で整列すれば、経路が単調なので、順序と非重複が構成上保証されます。
+
+### 決めたこと
+1. **前処理の共有。** 区間の音声読取（sample範囲検査・NaN/無限大の拒否・モノ化・左チャンネル位相打消しの退避・無音/短さの判定・1:3リサンプル）は、初回の整列と再整列で同じ関数を使います。再整列で前処理が変わると、初回との比較が意味を失うためです。1区間だけを再整列した結果が初回の整列結果と一致することをテストで固定します。
+2. **窓は区間から決める。** `BoundarySignal`は重なり部分だけなので、再整列の窓は重なる区間（通常は2、連鎖時は最大4）のASR窓の和集合にします。区間は時刻順で、文字が1つも無い区間を含む場合は不採用です（計画器の文脈2秒は使いません）。和集合が30秒、または合計正規化文字数が512を超える場合は、理由付きでスキップして元を保ちます。
+3. **共同再整列。** 2区間の文字を連結して和集合の窓で1回CTCを解きます。frameからsampleへの写像は和集合全体で行います。
+4. **採用条件（満たさなければ元を保ち`rejected`にする）。**
+   - 全文字が整列済みで、各文字のscoreが`min_token_score`以上。
+   - 2区間が重ならず、和集合の外へ出ず、窓の外の隣接区間とも重ならない。
+   - 2区間の文字scoreの平均が、元の平均を下回らない（元が未整列で平均を持たない場合は、全文字が整列済みであれば採用）。
+   flagが消えたことは、結果が良くなった証拠にしません（flagは診断のヒューリスティックです）。
+5. **精度の主張。** 採用条件は「悪化させない」ことの保証であり、整列が正しいことの保証ではありません。実歌唱での改善は#42のデータが用意されるまで`Unverified`です。
+
+### 段階
+- 108.4b-1（実装済み）: `alignment.py`の共有関数（`read_segment_audio`・`needs_inference`・`segment_emissions`）と、`alignment_repair.py`の`realign_adjacent`（共同再整列と採用判定）。テスト: `python/tests/test_alignment_repair.py`（scripted emission。1区間の再整列が初回の整列と完全一致すること、悪化する結果・窓外の隣接との重なり・無音・語彙外・長すぎる窓の不採用、中断が握りつぶされないこと）。
+- 108.4b-2（後続）: `execute_plan`への接続（採用結果の受け渡し）、`song.py`への組込み（修復後のalignmentでevents/notesを曲全体で再実行し、`kind=repair`のレポートを公開）。新artifact名がRustの`valid_suffix`・`validate_assets`と`song.py`のファイル名規則に合うことを確認する。
+
 ## 識別子の取り決め
 - `parent_report_sha256` と `RepairPlan.input_fingerprint` は親レポートの `report_sha256`（`QualityReport.sha256()`）と一致させる。`execute_plan` は別レポート用の計画を拒否する。
 - `ModelRef.model_id` はAdapterの`info.id`をそのまま保持する（ハイフン可）。`options_sha256`は`*_artifact`を除いた正規JSONで、同じ曲・設定ならjobが違っても出力が一致する。

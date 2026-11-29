@@ -1,0 +1,191 @@
+"""
+#108.4b-1 歌詞区間の共同再整列(重なりの限定再解析)。
+
+隣り合う区間のASR窓が重なると、区間ごとに独立して解いた整列は順序を保証しない。
+重なる区間の文字を連結して1本のCTC経路で解けば、経路が単調なので順序・非重複が構成上保証される。
+ここでは再整列と採用判定だけを行い、元を悪化させる結果は採用しない(整列が正しい保証ではない)。
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from typing import Any
+
+from .alignment import (
+    aggregate_units,
+    needs_inference,
+    read_segment_audio,
+    segment_emissions,
+)
+from .alignment_text import RATE, normalized_chars
+from .ctc_alignment import align_tokens, frame_samples
+
+MAX_WINDOW_SAMPLES = 30 * RATE
+MAX_CHARS = 512
+MAX_LINES = 4  # 通常は重なる2区間。重なりが連鎖する場合の上限
+
+
+@dataclass(frozen=True)
+class RealignOutcome:
+    """
+    {
+      責務: [RealignOutcome: 共同再整列の結末。採用しない場合も理由と比較値を残す]
+      フィールド: [
+        accepted: 採用したか, reason: 不採用の理由(採用ならNone),
+        lines: 採用した新しい整列行(不採用なら空),
+        original_mean/repaired_mean: 文字scoreの平均(比較できなければNone)
+      ]
+    }
+    """
+
+    accepted: bool
+    reason: str | None
+    lines: tuple[dict, ...]
+    original_mean: float | None
+    repaired_mean: float | None
+
+
+def _reject(reason: str, original: float | None = None, repaired: float | None = None):
+    """
+    {
+      責務: [_reject: 不採用の結末を作る]
+      処理: [1: 理由と比較値だけを持つ不採用を返す]
+      引数: [reason: 理由, original/repaired: 平均score(任意)]
+      戻り値: [RealignOutcome]
+    }
+    """
+    return RealignOutcome(False, reason, (), original, repaired)
+
+
+def _original_mean(lines: Sequence[dict]) -> float | None:
+    """
+    {
+      責務: [_original_mean: 元の整列の文字score平均。1文字でもscoreが無ければ比較不能としてNone]
+      処理: [1: 全文字のscoreを集める, 2: 欠けがあればNone, 3: 平均]
+      引数: [lines: 元の整列行]
+      戻り値: [平均またはNone]
+    }
+    """
+    scores = [c.get("score") for line in lines for c in line.get("characters", [])]
+    if not scores or any(not isinstance(s, int | float) or isinstance(s, bool) for s in scores):
+        return None
+    return sum(scores) / len(scores)
+
+
+def realign_adjacent(
+    lines: Sequence[dict],
+    audio: Any,
+    backend: Any,
+    options: dict,
+    checkpoint: Callable[[], None],
+    previous_end: int | None = None,
+    next_start: int | None = None,
+) -> RealignOutcome:
+    """
+    {
+      責務: [realign_adjacent: 隣り合う区間を1本のCTC経路で共同再整列し、悪化しない時だけ採用する]
+      処理: [
+        1: 区間数・窓の長さ(30秒)・文字数(512)・語彙を検査(超過は理由付きで不採用),
+        2: 元のASR窓の和集合を初回と同じ前処理(`read_segment_audio`)で読む,
+        3: 連結した文字を共同CTCで解き、frameを和集合全体でsampleへ写す,
+        4: 全文字整列済み・順序通り・窓内・窓外の隣接と非重複・平均scoreが元以上、の時だけ採用
+      ]
+      引数: [
+        lines: 時刻順の元の整列行(alignment.jsonのlines),
+        audio: 48 kHz float32のsoundfile.SoundFile, backend: 準備済みのCTC backend,
+        options: 整列options(min_token_scoreとunit_kind), checkpoint: 中断確認,
+        previous_end/next_start: 窓の外の隣接区間の確定時刻(無ければNone)
+      ]
+      戻り値: [RealignOutcome]
+      副作用: [なし(音声読取とbackend推論のみ)]
+      エラー: [ServiceError: 音声が不正・emission不正(整列側の契約違反)]
+      補足: [採用は「悪化させない」ことの保証であり、整列が正しい保証ではない]
+    }
+    """
+    if not 1 <= len(lines) <= MAX_LINES:
+        return _reject("line_count")
+    starts = [line["asr_start_sample"] for line in lines]
+    if any(
+        line["asr_start_sample"] >= line["asr_end_sample"] for line in lines
+    ) or starts != sorted(starts):
+        return _reject("unordered_lines")
+    start = min(starts)
+    end = max(line["asr_end_sample"] for line in lines)
+    if not 0 <= start < end <= audio.frames:
+        return _reject("window_outside_audio")
+    if end - start > MAX_WINDOW_SAMPLES:
+        return _reject("window_too_long")
+    per_line = [normalized_chars(line["text"]) for line in lines]
+    total = sum(len(chars) for chars in per_line)
+    if not all(per_line):
+        return _reject("no_alignable_text")
+    if total > MAX_CHARS:
+        return _reject("text_too_large")
+    if any(c["char"] not in backend.vocabulary for chars in per_line for c in chars):
+        return _reject("out_of_vocabulary")
+    original = _original_mean(lines)
+    mono, audio_flags, non_silent = read_segment_audio(audio, start, end)
+    if not needs_inference(mono, non_silent, "".join(line["text"] for line in lines)):
+        return _reject("digital_silence_or_too_short", original)
+    checkpoint()
+    emissions = segment_emissions(backend, mono)
+    checkpoint()
+    tokens = [backend.vocabulary[c["char"]] for chars in per_line for c in chars]
+    spans = align_tokens(emissions, tokens, backend.blank_id, checkpoint)
+    if spans is None:
+        return _reject("no_ctc_path", original)
+    minimum = options["min_token_score"]
+    if any(span.score < minimum for span in spans):
+        mean = sum(span.score for span in spans) / len(spans)
+        return _reject("low_acoustic_score", original, mean)
+    placed = iter(spans)
+    result: list[dict] = []
+    for line, chars in zip(lines, per_line, strict=True):
+        rows = []
+        for char in chars:
+            span = next(placed)
+            first, last = frame_samples(
+                span.start_frame, span.end_frame, len(emissions), start, end
+            )
+            if last <= first:
+                return _reject("zero_length_character", original)
+            rows.append(
+                {
+                    **char,
+                    "start_sample": first,
+                    "end_sample": last,
+                    "status": "aligned",
+                    "score": span.score,
+                    "observed_span": {"start_sample": first, "end_sample": last},
+                }
+            )
+        result.append(
+            {
+                "id": line["id"],
+                "text": line["text"],
+                "characters": rows,
+                "asr_start_sample": line["asr_start_sample"],
+                "asr_end_sample": line["asr_end_sample"],
+                "start_sample": rows[0]["start_sample"],
+                "end_sample": rows[-1]["end_sample"],
+                "status": "aligned",
+                "timing_confidence": None,
+                "flags": [*audio_flags, "joint_realigned"],
+                "words": aggregate_units(line["text"], rows, options["unit_kind"], line["id"]),
+                "frame_count": len(emissions),
+            }
+        )
+    repaired = sum(r["score"] for line in result for r in line["characters"]) / total
+    for before, after in zip(result, result[1:], strict=False):
+        if before["end_sample"] > after["start_sample"]:
+            return _reject("still_overlapping", original, repaired)
+    if previous_end is not None and previous_end > result[0]["start_sample"]:
+        return _reject("neighbour_overlap", original, repaired)
+    if next_start is not None and next_start < result[-1]["end_sample"]:
+        return _reject("neighbour_overlap", original, repaired)
+    if any(not start <= line["start_sample"] < line["end_sample"] <= end for line in result):
+        return _reject("outside_window", original, repaired)
+    if original is not None and repaired < original:
+        return _reject("score_regressed", original, repaired)
+    return RealignOutcome(True, None, tuple(result), original, repaired)
