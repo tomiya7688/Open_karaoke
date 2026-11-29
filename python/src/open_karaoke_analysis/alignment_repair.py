@@ -171,7 +171,12 @@ def realign_adjacent(
                 "end_sample": rows[-1]["end_sample"],
                 "status": "aligned",
                 "timing_confidence": None,
-                "flags": [*audio_flags, "joint_realigned"],
+                # 窓の重なりは再整列後も残るため、そのレビュー印だけ引き継ぐ。
+                "flags": [
+                    *audio_flags,
+                    *(f for f in line.get("flags", []) if f == "overlapping_asr_windows_review"),
+                    "joint_realigned",
+                ],
                 "words": aggregate_units(line["text"], rows, options["unit_kind"], line["id"]),
                 "frame_count": len(emissions),
             }
@@ -186,6 +191,103 @@ def realign_adjacent(
         return _reject("neighbour_overlap", original, repaired)
     if any(not start <= line["start_sample"] < line["end_sample"] <= end for line in result):
         return _reject("outside_window", original, repaired)
-    if original is not None and repaired < original:
-        return _reject("score_regressed", original, repaired)
+    # 一部の行だけscoreがある時も、score済みの行は悪化させない(未整列の行は比較対象が無い)。
+    baseline = [
+        (sum(c["score"] for c in before["characters"]), len(before["characters"]))
+        for before in lines
+        if _original_mean([before]) is not None
+    ]
+    if baseline:
+        scored = {before["id"] for before in lines if _original_mean([before]) is not None}
+        now = [r for line in result if line["id"] in scored for r in line["characters"]]
+        if sum(r["score"] for r in now) / len(now) < sum(b[0] for b in baseline) / sum(
+            b[1] for b in baseline
+        ):
+            return _reject("score_regressed", original, repaired)
     return RealignOutcome(True, None, tuple(result), original, repaired)
+
+
+def _interval(line: dict) -> tuple[int, int]:
+    """
+    {
+      責務: [_interval: 行が曲の中で占める区間。整列済みなら整列時刻、でなければASR窓]
+      処理: [1: 整列済みか判定, 2: 区間を返す]
+      引数: [line: 整列行]
+      戻り値: [(開始sample, 終了sample)]
+    }
+    """
+    if line.get("status") == "aligned":
+        return line["start_sample"], line["end_sample"]
+    return line["asr_start_sample"], line["asr_end_sample"]
+
+
+def repair_overlaps(
+    lines: Sequence[dict],
+    audio: Any,
+    backend: Any,
+    options: dict,
+    checkpoint: Callable[[], None],
+) -> tuple[list[dict], list[dict]]:
+    """
+    {
+      責務: [repair_overlaps: 重なる隣接行の連なりごとに共同再整列を試し、採用した行だけ差し替える]
+      処理: [
+        1: 行を区間の開始順に並べ、重なる行を連なり(グループ)にまとめる,
+        2: 2行以上のグループごとに`realign_adjacent`を呼ぶ(窓の外の隣接の確定時刻を渡す),
+        3: 採用した行だけ元の位置へ戻し、採否と理由をすべて記録する
+      ]
+      引数: [lines: 元の整列行, audio/backend/options/checkpoint: `realign_adjacent`と同じ]
+      戻り値: [(差し替え後の行(元と同じ順), 記録のリスト)]
+      副作用: [なし(入力のlinesは変更しない)]
+      エラー: [ServiceError: 音声が不正(整列側の契約違反)]
+      補足: [記録のbeforeは再整列前の区間。採用しなかったグループも理由付きで残す]
+    }
+    """
+    order = sorted(range(len(lines)), key=lambda i: _interval(lines[i]))
+    groups: list[list[int]] = []
+    reach = None
+    for index in order:
+        start, end = _interval(lines[index])
+        if groups and reach is not None and start < reach:
+            groups[-1].append(index)
+            reach = max(reach, end)
+        else:
+            groups.append([index])
+            reach = end
+    result = list(lines)
+    records: list[dict] = []
+    position = {i: n for n, i in enumerate(order)}
+    for group in groups:
+        if len(group) < 2:
+            continue
+        checkpoint()
+        members = sorted(group, key=lambda i: lines[i]["asr_start_sample"])
+        first, last = min(position[i] for i in group), max(position[i] for i in group)
+        # 手前の連なり全体の到達点(開始順の最後の行の終端とは限らない)を使う。
+        previous_end = max((_interval(result[i])[1] for i in order[:first]), default=None)
+        next_start = _interval(lines[order[last + 1]])[0] if last + 1 < len(order) else None
+        outcome = realign_adjacent(
+            [lines[i] for i in members], audio, backend, options, checkpoint,
+            previous_end, next_start,
+        )  # fmt: skip
+        if outcome.accepted:
+            for i, repaired in zip(members, outcome.lines, strict=True):
+                result[i] = repaired
+        records.append(
+            {
+                "line_ids": [lines[i]["id"] for i in members],
+                "accepted": outcome.accepted,
+                "reason": outcome.reason,
+                "original_mean": outcome.original_mean,
+                "repaired_mean": outcome.repaired_mean,
+                "before": [
+                    {
+                        "id": lines[i]["id"],
+                        "start_sample": _interval(lines[i])[0],
+                        "end_sample": _interval(lines[i])[1],
+                    }
+                    for i in members
+                ],
+            }
+        )
+    return result, records

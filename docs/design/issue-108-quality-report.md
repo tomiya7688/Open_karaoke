@@ -53,7 +53,13 @@
 
 ### 段階
 - 108.4b-1（実装済み）: `alignment.py`の共有関数（`read_segment_audio`・`needs_inference`・`segment_emissions`）と、`alignment_repair.py`の`realign_adjacent`（共同再整列と採用判定）。テスト: `python/tests/test_alignment_repair.py`（scripted emission。1区間の再整列が初回の整列と完全一致すること、悪化する結果・窓外の隣接との重なり・無音・語彙外・長すぎる窓の不採用、中断が握りつぶされないこと）。
-- 108.4b-2（後続）: `execute_plan`への接続（採用結果の受け渡し）、`song.py`への組込み（修復後のalignmentでevents/notesを曲全体で再実行し、`kind=repair`のレポートを公開）。新artifact名がRustの`valid_suffix`・`validate_assets`と`song.py`のファイル名規則に合うことを確認する。
+- 108.4b-2（実装済み）: 整列段の中で共同再整列を行う方式にしました（`stage_options.alignment.joint_realign=true`、既定は無効）。理由は、整列が終わる時点で下流（events/notes）が最初から修復後のalignmentを読むため、曲全体の再実行や`input_sha256`・曲長の再検査が不要で、成果物の同一性が自然に保たれるからです。
+  - 無効の時は`joint_realign`キーごと設定から除かれ、成果物・指紋は従来とバイト単位で同一です（テストで固定）。
+  - 有効の時は、時刻が重なる隣接行の連なりごとに`repair_overlaps`が`realign_adjacent`を呼び、採用した行だけを差し替えます。採否・理由・比較値・再整列前の区間は`stages/alignment/alignment_repair.json`（kind=joint_realign）へ全グループ分を残します。新artifact名は`song.py`の規則`[A-Za-z0-9_-]+\.(json|wav)`とRustの`valid_suffix`（`stages/<役割>/*.json`）に合います。
+  - `song.py`は、採用があれば再整列前の区間で初回レポートを組み、そのhashを親に持つ`kind=repair`のレポートを`quality_report.json`として公開します（採用が無ければ初回レポートのままです）。
+  - `execute_plan`・`RepairPlan`との接続は行っていません（今回の修復は整列段内で完結し、予算は1区間の連なり4行・30秒・512文字の上限で縛ります）。計画駆動の再解析へ寄せるかは、他の再解析（Whisper再実行など）が入る時に再検討します。
+  - 既知の制約: (1) 重なりが5行以上連鎖するグループは`line_count`で採用せず記録だけ残します（分割はしません）。(2) repairレポートの親hashは、`alignment_repair.json`の再整列前区間と最終の入力から再計算できる診断用レポートのhashです。初回レポート自体は公開artifactにしていません（Rustの`valid_suffix`が`quality_report.json`以外のルート名を許さないため）。公開が要る場合はCore側の変更を伴います。(3) score済みの行は、他の行が未整列でも悪化させません（行単位の基準で比較）。
+  - 実モデルでの精度は未検証です（scripted emissionでの契約テストのみ）。
 
 ## 識別子の取り決め
 - `parent_report_sha256` と `RepairPlan.input_fingerprint` は親レポートの `report_sha256`（`QualityReport.sha256()`）と一致させる。`execute_plan` は別レポート用の計画を拒否する。

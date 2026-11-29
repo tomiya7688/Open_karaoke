@@ -485,3 +485,81 @@ def test_weight_digest_and_runtime_are_recorded_without_changing_fingerprint(tmp
     assert plan["stems"]["device"] == "cpu"
     assert "weights_sha256" not in plan["pitch"]
     assert "weights_sha256" not in jobs[0]["model_plan"]["stems"]
+
+
+class RepairedAlignment(FixtureStage):
+    """整列段が共同再整列の記録(採用)と重ならない最終区間を返す、決定的なfixture。"""
+
+    def analyze(self, context, options):
+        written = super().analyze(context, options)
+        if self.info.role.value != "alignment":
+            return written
+        duration = sf.info(context.input_path).frames
+        first = {"id": "line-1", "text": "あ", "start_sample": 0, "end_sample": duration // 2}
+        second = {**first, "id": "line-2", "start_sample": duration // 2, "end_sample": duration}
+        base = {"text_confidence": None, "timing_confidence": None, "source": "fixture"}
+        version = {"format_version": 1, "analysis_version": 1}
+        record = {
+            **version,
+            "kind": "joint_realign",
+            "groups": [
+                {
+                    "line_ids": ["line-1", "line-2"],
+                    "accepted": True,
+                    "reason": None,
+                    "original_mean": 0.4,
+                    "repaired_mean": 0.9,
+                    "before": [
+                        {"id": "line-1", "start_sample": 0, "end_sample": duration // 2 + 100},
+                        {"id": "line-2", "start_sample": duration // 2, "end_sample": duration},
+                    ],
+                }
+            ],
+        }
+        return [
+            *written[1:],
+            context.write_json(
+                "lyrics.json", {**version, "segments": [{**first, **base}, {**second, **base}]}
+            ),
+            context.write_json("alignment_repair.json", record),
+        ]
+
+
+def test_accepted_joint_realignment_publishes_a_repair_report_with_a_parent_hash(tmp_path, source):
+    registry = fixture_registry([])
+    registry.adapters["fixture-alignment"] = RepairedAlignment("alignment", [])
+    artifacts = SongAdapter(registry).analyze(context(tmp_path, source), {"title": "x"})
+    report = json.loads(
+        (tmp_path / next(a for a in artifacts if a.endswith("quality_report.json"))).read_text(
+            encoding="utf-8"
+        )
+    )
+    assert report["attempt"]["kind"] == "repair"
+    assert len(report["attempt"]["parent_report_sha256"]) == 64
+    assert not any(flag["code"] == "boundary_inconsistent" for flag in report["flags"])
+
+
+def test_no_repair_record_keeps_the_initial_report(tmp_path, source):
+    artifacts = SongAdapter(fixture_registry([])).analyze(context(tmp_path, source), {"title": "x"})
+    report = json.loads(
+        (tmp_path / next(a for a in artifacts if a.endswith("quality_report.json"))).read_text(
+            encoding="utf-8"
+        )
+    )
+    assert (
+        report["attempt"]["kind"] == "initial" and report["attempt"]["parent_report_sha256"] is None
+    )
+
+
+def test_malformed_repair_record_is_a_typed_error(tmp_path, source):
+    class Broken(RepairedAlignment):
+        def analyze(self, context, options):
+            written = super().analyze(context, options)
+            context.write_json("alignment_repair.json", {"groups": [{"accepted": True}]})
+            return written
+
+    registry = fixture_registry([])
+    registry.adapters["fixture-alignment"] = Broken("alignment", [])
+    with pytest.raises(ServiceError) as caught:
+        SongAdapter(registry).analyze(context(tmp_path, source), {"title": "x"})
+    assert caught.value.detail.code == "invalid_song_artifact"
