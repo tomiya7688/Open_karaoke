@@ -4,9 +4,22 @@
 
 The first hardware backend is Windows **WASAPI shared mode** through
 [CPAL 0.16.0](https://docs.rs/cpal/0.16.0/cpal/). Its source license is Apache-2.0.
-CPAL is a Windows-targeted dependency in core/Cargo.toml: the Linux CI build tests
-the portable sample engine without requiring ALSA development packages. Native
-Linux capture/playback and WASAPI exclusive mode are **not implemented**.
+CPAL is a Windows-targeted dependency in core/Cargo.toml; on Linux it is only an optional
+dependency of the test-only `virtual-audio` feature, so the default Linux build tests the portable
+sample engine without requiring ALSA development packages. Native
+Linux capture/playback for end users and WASAPI exclusive mode are **not implemented**.
+
+### Linux virtual devices (test only)
+
+The `virtual-audio` Cargo feature (Linux only, off by default, not shipped) builds the same
+`audio_device` module against CPAL's ALSA host so the real callback threads, queues and sample
+counters can be exercised without hardware. `source scripts/virtual_audio_env.sh` starts PulseAudio
+with a 48 kHz null sink (`vspeaker`) whose monitor is the default microphone, so output loops back
+as input; then run `cargo test -p open-karaoke-core --features virtual-audio --test virtual_audio
+-- --ignored --test-threads=1`. There is no hardware behind it: latency and the capture/output
+clock relation are virtual, so these tests make **no latency or accuracy claim**. The loopback test
+uses a click calibration (measure the capture-minus-output offset once, then anchor the capture
+domain with it) and a control test shows that a one second mis-anchor stops the note scoring.
 
 The service and UI never call Python from audio callbacks. The Rust engine can be tested,
 instantiated and used without the GUI or Analysis Service.

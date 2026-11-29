@@ -8,6 +8,9 @@ on:
       - 'core/src/audio_*.rs'
       - 'core/examples/wasapi_smoke.rs'
       - 'core/src/lib.rs'
+      - 'core/src/live_*.rs'
+      - 'core/tests/virtual_audio.rs'
+      - 'scripts/virtual_audio_env.sh'
       - 'docs/audio_engine.md'
       - '.github/workflows/audio-engine-regression.yml'
   workflow_dispatch:
@@ -39,6 +42,24 @@ jobs:
         run: |
           git diff -- Cargo.lock
           git diff --exit-code -- Cargo.lock
+
+  # 仮想マイク/スピーカー(PulseAudioのnull sink)で、実callbackスレッド越しの経路を試す。
+  # 遅延・精度の根拠にはならない(ハードウェアは無い)。docs/audio_engine.md参照。
+  linux-virtual-audio:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Virtual audio devices, lint and loopback tests
+        run: |
+          source scripts/virtual_audio_env.sh
+          cargo clippy --locked -p open-karaoke-core --features virtual-audio --all-targets -- -D warnings
+          cargo test --locked -p open-karaoke-core --features virtual-audio --test virtual_audio -- --ignored --test-threads=1
 
   windows-wasapi-compile:
     runs-on: windows-latest
