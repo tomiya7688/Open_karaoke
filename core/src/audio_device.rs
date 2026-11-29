@@ -52,8 +52,8 @@ mod platform {
     use crate::mixer_control::MonitorMixer;
 
     /// {
-    ///   責務: [host: 製品のCPAL hostを返す。Windowsは共有モードのWASAPI]
-    ///   処理: [1: WASAPI hostを開く]
+    ///   責務: [host: 製品の`CPAL`のhostを返す。Windowsは共有モードの`WASAPI`]
+    ///   処理: [1: `WASAPI`のhostを開く]
     ///   引数: []
     ///   戻り値: [`Result<Host, String>`]
     ///   エラー: [hostを開けない場合の診断]
@@ -64,8 +64,8 @@ mod platform {
     }
 
     /// {
-    ///   責務: [host: `virtual-audio`検査用に、ALSA(PulseAudioのplugin経由)の既定hostを返す]
-    ///   処理: [1: CPALの既定hostを返す]
+    ///   責務: [host: `virtual-audio`検査用に、`ALSA`(`PulseAudio`のplugin経由)の既定hostを返す]
+    ///   処理: [1: `CPAL`の既定hostを返す]
     ///   引数: []
     ///   戻り値: [`Result<Host, String>`: Windows側と同じ形にそろえる(常にOk)]
     ///   補足: [製品には含めない。仮想デバイスにはハードウェアが無く、遅延・精度の根拠にならない]
