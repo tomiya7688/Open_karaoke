@@ -120,7 +120,7 @@ def evaluate(
         substitute: 語彙外の仮名を1文字ずつ置き換える対応(測定用。省略時は置換しない),
         product_substitution: 製品の`substitute_unsupported`(同音の別表記への置換)を有効にするか,
         onset_timing: 製品の`onset_timing`を有効にし、公開された文字の時刻(start/end)で測るか,
-        accompaniment_db: 指定すると、自作の伴奏を歌声対伴奏の比(dB)で混ぜて整列する(分離なしの厳しい条件)
+        accompaniment_db: 指定すると、自作の伴奏を歌声対伴奏の比(dB)で混ぜて整列する(分離なし)
       ]
       戻り値: [曲ごとの結果と全体の集計]
       副作用: [workへ一時ファイルを書く。モデルが無ければ取得を試みる]
@@ -254,7 +254,10 @@ def main(argv: list[str] | None = None) -> int:
         "--onset-timing", action="store_true", help="製品の onset_timing を使い、公開時刻で測る"
     )
     parser.add_argument(
-        "--accompaniment-db", type=float, default=None, help="自作の伴奏を歌声対伴奏の比(dB)で混ぜる"
+        "--accompaniment-db",
+        type=float,
+        default=None,
+        help="自作の伴奏を歌声対伴奏の比(dB)で混ぜる",
     )
     parser.add_argument(
         "--product-substitution", action="store_true", help="製品の substitute_unsupported を使う"

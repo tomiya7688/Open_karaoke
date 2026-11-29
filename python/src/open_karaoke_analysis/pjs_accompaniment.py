@@ -76,7 +76,9 @@ def synthesize(midi_path: Path, samples: int, rate: int) -> np.ndarray:
     for k in range(int(samples / rate / 0.5)):
         a = int(k * 0.5 * rate)
         length = min(int(0.05 * rate), samples - a)
-        beat[a : a + length] = generator.standard_normal(length) * np.exp(-np.arange(length) / (0.01 * rate))
+        beat[a : a + length] = generator.standard_normal(length) * np.exp(
+            -np.arange(length) / (0.01 * rate)
+        )
     out += 0.5 * beat
     peak = float(np.max(np.abs(out))) or 1.0
     return (out / peak).astype(np.float32)
