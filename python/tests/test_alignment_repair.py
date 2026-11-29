@@ -274,3 +274,14 @@ def test_joint_realign_publishes_a_repair_record_and_never_overlaps(tmp_path):
     # 再整列前は重なっていた(記録のbeforeから分かる)
     before = sorted((r["start_sample"], r["end_sample"]) for r in group["before"])
     assert before[0][1] > before[1][0]
+
+
+def test_scored_lines_are_not_worsened_even_when_a_neighbour_is_unscored(audio):
+    scored = line("a", "あい", 0, 60_000, 0.999)
+    unscored = line("b", "いあ", 40_000, 96_000, 0.5)
+    for char in unscored["characters"]:
+        del char["score"]
+    outcome = realign_adjacent(
+        [scored, unscored], audio, ScriptedBackend(JOINT), OPTIONS, lambda: None
+    )
+    assert not outcome.accepted and outcome.reason == "score_regressed"

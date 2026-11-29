@@ -202,6 +202,30 @@ def _canonical(document: dict, key: str, duration: int, version: int) -> list[di
     return rows
 
 
+def _repair_groups(document: dict) -> list[dict]:
+    """
+    {
+      責務: [_repair_groups: 整列段が出した共同再整列の記録を検証し、グループ一覧を返す]
+      処理: [1: groupsが配列か, 2: 各グループの採否・理由・再整列前の区間の型を確認]
+      引数: [document: alignment_repair.jsonの内容]
+      戻り値: [検証済みのグループのlist]
+      エラー: [ServiceError: invalid_song_artifact。形が契約に合わない]
+    }
+    """
+    groups = document.get("groups")
+    ok = isinstance(groups, list)
+    for group in groups if ok else []:
+        ok = ok and isinstance(group, dict) and isinstance(group.get("accepted"), bool)
+        before = group.get("before") if isinstance(group, dict) else None
+        ok = ok and isinstance(before, list) and bool(before)
+        for row in before if ok else []:
+            ok = ok and isinstance(row, dict) and isinstance(row.get("id"), str)
+            ok = ok and all(type(row.get(k)) is int for k in ("start_sample", "end_sample"))
+    if not ok:
+        raise ServiceError("invalid_song_artifact", "Invalid alignment repair record")
+    return groups
+
+
 def _quality_report(
     segments: list[dict],
     stages: list[dict],
@@ -584,8 +608,7 @@ class SongAdapter:
         context.runtime_report.update(runtime_report)
         repairs = None
         if f"{prefix['alignment']}/alignment_repair.json" in observed:
-            groups = _json(context, f"{prefix['alignment']}/alignment_repair.json").get("groups")
-            repairs = groups if isinstance(groups, list) else None
+            repairs = _repair_groups(_json(context, f"{prefix['alignment']}/alignment_repair.json"))
         context.report(0.98, "song.publishing")
         quality = context.write_json(
             "quality_report.json", _quality_report(segments, stages, observed, prefix, repairs)

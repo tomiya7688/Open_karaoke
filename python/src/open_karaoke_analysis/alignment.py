@@ -218,6 +218,15 @@ class AlignmentAdapter:
         self.backend_factory = backend_factory or JapaneseCtcBackend
 
     def validate_options(self, options: dict[str, Any]) -> dict[str, Any]:
+        """
+        {
+          責務: [validate_options: 整列の設定を検証する。無効な既定のjoint_realignは設定から除く]
+          処理: [1: スキーマ検証, 2: 無効ならキーを除き従来の設定・指紋と同一にする]
+          引数: [options: 利用者が指定した設定]
+          戻り値: [検証済みの設定dict]
+          エラー: [ServiceError: invalid_options]
+        }
+        """
         parsed = validate_adapter_options(
             AlignmentOptions, options, "Invalid lyric alignment options"
         )
@@ -227,6 +236,16 @@ class AlignmentAdapter:
         return parsed
 
     def analyze(self, context: AnalysisContext, options: dict[str, Any]) -> list[str]:
+        """
+        {
+          責務: [analyze: 歌詞区間を行・文字単位に強制整列し、有効なら重なる行を共同再整列する]
+          処理: [1: 検査, 2: 区間ごとにCTC整列, 3: 有効時のみ重なる行を共同再整列, 4: 成果物を書く]
+          引数: [context: 実行文脈, options: 検証済みの設定]
+          戻り値: [書いたartifactの相対パス(有効時はalignment_repair.jsonを含む)]
+          副作用: [artifact書込み]
+          エラー: [ServiceError: 入力・音声・依存の不正]
+        }
+        """
         context.checkpoint()
         if context.input_path is None:
             raise ServiceError("input_required", "A normalized vocals WAV is required")

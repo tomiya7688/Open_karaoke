@@ -549,3 +549,17 @@ def test_no_repair_record_keeps_the_initial_report(tmp_path, source):
     assert (
         report["attempt"]["kind"] == "initial" and report["attempt"]["parent_report_sha256"] is None
     )
+
+
+def test_malformed_repair_record_is_a_typed_error(tmp_path, source):
+    class Broken(RepairedAlignment):
+        def analyze(self, context, options):
+            written = super().analyze(context, options)
+            context.write_json("alignment_repair.json", {"groups": [{"accepted": True}]})
+            return written
+
+    registry = fixture_registry([])
+    registry.adapters["fixture-alignment"] = Broken("alignment", [])
+    with pytest.raises(ServiceError) as caught:
+        SongAdapter(registry).analyze(context(tmp_path, source), {"title": "x"})
+    assert caught.value.detail.code == "invalid_song_artifact"

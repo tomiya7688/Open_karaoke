@@ -171,7 +171,12 @@ def realign_adjacent(
                 "end_sample": rows[-1]["end_sample"],
                 "status": "aligned",
                 "timing_confidence": None,
-                "flags": [*audio_flags, "joint_realigned"],
+                # 窓の重なりは再整列後も残るため、そのレビュー印だけ引き継ぐ。
+                "flags": [
+                    *audio_flags,
+                    *(f for f in line.get("flags", []) if f == "overlapping_asr_windows_review"),
+                    "joint_realigned",
+                ],
                 "words": aggregate_units(line["text"], rows, options["unit_kind"], line["id"]),
                 "frame_count": len(emissions),
             }
@@ -186,8 +191,19 @@ def realign_adjacent(
         return _reject("neighbour_overlap", original, repaired)
     if any(not start <= line["start_sample"] < line["end_sample"] <= end for line in result):
         return _reject("outside_window", original, repaired)
-    if original is not None and repaired < original:
-        return _reject("score_regressed", original, repaired)
+    # 一部の行だけscoreがある時も、score済みの行は悪化させない(未整列の行は比較対象が無い)。
+    baseline = [
+        (sum(c["score"] for c in before["characters"]), len(before["characters"]))
+        for before in lines
+        if _original_mean([before]) is not None
+    ]
+    if baseline:
+        scored = {before["id"] for before in lines if _original_mean([before]) is not None}
+        now = [r for line in result if line["id"] in scored for r in line["characters"]]
+        if sum(r["score"] for r in now) / len(now) < sum(b[0] for b in baseline) / sum(
+            b[1] for b in baseline
+        ):
+            return _reject("score_regressed", original, repaired)
     return RealignOutcome(True, None, tuple(result), original, repaired)
 
 
@@ -247,7 +263,8 @@ def repair_overlaps(
         checkpoint()
         members = sorted(group, key=lambda i: lines[i]["asr_start_sample"])
         first, last = min(position[i] for i in group), max(position[i] for i in group)
-        previous_end = _interval(result[order[first - 1]])[1] if first > 0 else None
+        # 手前の連なり全体の到達点(開始順の最後の行の終端とは限らない)を使う。
+        previous_end = max((_interval(result[i])[1] for i in order[:first]), default=None)
         next_start = _interval(lines[order[last + 1]])[0] if last + 1 < len(order) else None
         outcome = realign_adjacent(
             [lines[i] for i in members], audio, backend, options, checkpoint,
