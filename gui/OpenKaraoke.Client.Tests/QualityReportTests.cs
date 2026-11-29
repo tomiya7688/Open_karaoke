@@ -36,6 +36,18 @@ internal static class QualityReportTests
         var clean = QualityReportView.From(Json("""{"format_version":1,"playability":"playable","flags":[]}"""));
         Check(clean.HasReport && clean.Rows.Count == 0 && clean.Playability.Contains("警告なし") && clean.Note.Length == 0, "Clean report wrong.");
 
+        var repaired = QualityReportView.From(Json("""
+            {"format_version":1,"playability":"playable","attempt":{"kind":"repair","pass_index":1,"parent_report_sha256":"0"},"flags":[]}
+            """));
+        Check(repaired.Note == QualityReportView.RepairNote && repaired.Rows.Count == 0, "Repair note wrong.");
+        var both = QualityReportView.From(Json("""
+            {"format_version":1,"playability":"playable_with_warnings","attempt":{"kind":"repair"},
+             "flags":[{"code":"whisper_repeat","stage":"lyrics","start_sample":0,"end_sample":48000,"calibration_state":"diagnostic"}]}
+            """));
+        Check(both.Note.Contains(QualityReportView.RepairNote) && both.Note.Contains(QualityReportView.DiagnosticNote), "Combined note wrong.");
+        var notRepair = QualityReportView.From(Json("""{"format_version":1,"playability":"playable","attempt":"x","flags":[]}"""));
+        Check(notRepair.Note.Length == 0, "Malformed attempt must not claim a repair.");
+
         var blocked = QualityReportView.From(Json("""
             {"format_version":1,"playability":"blocked","flags":[{"code":"integrity_violation","stage":"notes",
              "start_sample":0,"end_sample":48000,"calibration_state":"hard_integrity"}]}
