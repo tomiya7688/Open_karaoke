@@ -22,6 +22,7 @@ public sealed class ShellViewModel : INotifyPropertyChanged, IAsyncDisposable
     private bool _submitting;
     private bool _cancelling;
     private JobSnapshot? _job;
+    private QualityReportView _quality = QualityReportView.Empty;
     private string _error = "";
     private string _models = "未取得";
     private string _modelPackages = "未取得";
@@ -67,6 +68,8 @@ public sealed class ShellViewModel : INotifyPropertyChanged, IAsyncDisposable
     public string JobStatus => _job is null ? "Jobなし" : $"{_job.Status} / {_job.Stage}";
     // 解析Jobの「選択したもの/実際に動いたもの」表示。状態は持たず現在のJobから作る(表示専用)。
     public ModelPlanView ModelPlan => ModelPlanView.From(_job);
+    /// <summary>選択中の曲の品質レポート表示。読み込めた曲だけに出し、曲の切替・切断で消す。</summary>
+    public QualityReportView Quality => _quality;
     public string JobId => _job?.Id.ToString() ?? "—";
     public double Progress => (_job?.Progress ?? 0) * 100;
     public bool CanConnect => !_disposed && !_connecting && !_disconnecting && _connection is null;
@@ -483,7 +486,7 @@ public sealed class ShellViewModel : INotifyPropertyChanged, IAsyncDisposable
                 // 画面の選択と一致するよう、読み直した一覧の同じ曲へ差し替える。
                 // 消えた曲や、読み直しで破損と分かった曲は表示も消す。
                 _selectedSong = songs.FirstOrDefault(song => song.SongId == _selectedSong.SongId);
-                if (_selectedSong is not { Error: null }) { Karaoke.Clear(); Editor.Clear(); }
+                if (_selectedSong is not { Error: null }) { Karaoke.Clear(); Editor.Clear(); _quality = QualityReportView.Empty; }
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
@@ -523,6 +526,23 @@ public sealed class ShellViewModel : INotifyPropertyChanged, IAsyncDisposable
     }
 
     /// {
+    ///   責務: [LoadQualityAsync: 曲の品質レポートを読んで表示用にする。失敗しても曲の読込は止めない]
+    ///   処理: [1: レポートを取得, 2: 無ければ空, 3: 読めない・失敗は「読めない」と示す(再生可否は主張しない)]
+    ///   引数: [connection: 接続, id: 曲ID, token: 中断]
+    ///   戻り値: [表示用データ]
+    ///   エラー: [OperationCanceledException: 中断のみ伝える]
+    /// }
+    private static async Task<QualityReportView> LoadQualityAsync(ICoreConnection connection, Guid id, CancellationToken token)
+    {
+        try
+        {
+            return QualityReportView.From(await connection.Api.GetQualityReportAsync(id, token));
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+        catch (Exception) { return QualityReportView.Unreadable; }
+    }
+
+    /// {
     ///   責務: [LoadSelectedSongAsync: 選択中の曲の歌詞・目標ノートを読み、表示する]
     ///   処理: [
     ///     1: Coreから曲データを取得する,
@@ -542,15 +562,20 @@ public sealed class ShellViewModel : INotifyPropertyChanged, IAsyncDisposable
         var id = _selectedSong.SongId;
         _songBusy = true;
         _error = "";
+        _quality = QualityReportView.Empty;
         Changed();
         try
         {
+            // 品質レポートは曲と並行に取得し、レポート側の遅延で曲の表示を待たせない。
+            var qualityTask = LoadQualityAsync(connection, id, token);
             var bundle = await connection.Api.GetSongAsync(id, token);
             var timeline = new SongTimeline(bundle);
+            var quality = await qualityTask;
             if (epoch == _epoch && _selectedSong?.SongId == id)
             {
                 Karaoke.Load(timeline, id);
                 Editor.Load(connection.Api, id, bundle);
+                _quality = quality;
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
@@ -561,6 +586,7 @@ public sealed class ShellViewModel : INotifyPropertyChanged, IAsyncDisposable
                 _error = $"曲を読み込めません: {error.Message}";
                 Karaoke.Clear();
                 Editor.Clear();
+                _quality = QualityReportView.Empty;
             }
         }
         finally
@@ -662,6 +688,7 @@ public sealed class ShellViewModel : INotifyPropertyChanged, IAsyncDisposable
         _songsLoaded = _songsTruncated = false;
         Karaoke.Clear();
         Editor.Clear();
+        _quality = QualityReportView.Empty;
         Mixer.Detach();
         Playback.Detach();
         Import.Detach();

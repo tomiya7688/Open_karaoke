@@ -248,6 +248,46 @@ internal static class SongTests
     }
 
     /// {
+    ///   責務: [QualityInViewModel: 曲を表示すると品質レポートの警告が出て、失敗しても曲は読め、曲の失敗・切断で消えることを確かめる(#108.5)]
+    ///   処理: [1: 警告ありのレポートを返す曲を読む, 2: レポート取得失敗でも曲は表示され「読めない」と示す, 3: 曲の読込失敗と切断で消える]
+    ///   引数: []
+    ///   戻り値: []
+    /// }
+    internal static async Task QualityInViewModel()
+    {
+        var good = new SongListItem(Guid.NewGuid(), "曲", null, 10 * Second, null);
+        var fake = new FakeSongConnection
+        {
+            Pages = new([new SongPage([good], null)]),
+            Song = Fixture(),
+            Quality = System.Text.Json.JsonDocument.Parse(QualityReportTests.WithWarning).RootElement.Clone(),
+        };
+        await using var model = new ShellViewModel((_, _, _, _) => Task.FromResult<ICoreConnection>(fake));
+        await model.ConnectAsync();
+        await model.RefreshSongsAsync();
+        model.SelectedSong = good;
+        await model.LoadSelectedSongAsync();
+        Check(model.Karaoke.HasSong && model.Quality is { HasReport: true, Blocked: false, Rows.Count: 1 }, "Warning was not shown with the song.");
+        fake.Quality = null;
+        await model.LoadSelectedSongAsync();
+        Check(model.Karaoke.HasSong && !model.Quality.HasReport, "A song without a report must show nothing.");
+        fake.QualityFailure = new CoreApiException(HttpStatusCode.UnprocessableEntity);
+        await model.LoadSelectedSongAsync();
+        Check(model.Karaoke.HasSong && model.Quality == QualityReportView.Unreadable && model.Error.Length == 0,
+            "A report failure must not break the song and must say it is unreadable.");
+        fake.Failure = new CoreApiException(HttpStatusCode.UnprocessableEntity);
+        await model.LoadSelectedSongAsync();
+        Check(!model.Karaoke.HasSong && !model.Quality.HasReport, "A failed song load left the previous report.");
+        fake.Failure = null;
+        fake.QualityFailure = null;
+        fake.Quality = System.Text.Json.JsonDocument.Parse(QualityReportTests.WithWarning).RootElement.Clone();
+        await model.LoadSelectedSongAsync();
+        Check(model.Quality.HasReport, "Quality did not return after a good load.");
+        await model.DisconnectAsync();
+        Check(!model.Quality.HasReport, "Disconnect left the quality report on screen.");
+    }
+
+    /// {
     ///   責務: [StaleSong: 切断後に遅れて届いた曲データを表示しないか確かめる]
     ///   処理: [
     ///     1: 曲の取得を保留したまま切断する,
@@ -425,6 +465,10 @@ internal static class SongTests
         public TaskCompletionSource<SongBundle>? Pending { get; init; }
         public Exception? Failure { get; set; }
         public Guid? RequestedSong { get; private set; }
+        public System.Text.Json.JsonElement? Quality { get; set; }
+        public Exception? QualityFailure { get; set; }
+        public Task<System.Text.Json.JsonElement?> GetQualityReportAsync(Guid id, CancellationToken cancellationToken = default) =>
+            QualityFailure is null ? Task.FromResult(Quality) : Task.FromException<System.Text.Json.JsonElement?>(QualityFailure);
         public Task<CoreIdentity> GetIdentityAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult(new CoreIdentity("open-karaoke-core", 1, InstanceId));
         public Task<System.Text.Json.JsonElement> GetModelsAsync(CancellationToken cancellationToken = default) =>

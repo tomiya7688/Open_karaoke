@@ -236,6 +236,21 @@
                 <StackPanel Spacing="2">
                   <TextBlock Classes="cardTitle" Text="{Binding Karaoke.Title}" TextTrimming="CharacterEllipsis" />
                   <TextBlock Classes="caption" Text="{Binding Karaoke.Artist}" TextTrimming="CharacterEllipsis" />
+                  <!-- 品質レポート(108.5): 再生可否と警告。未校正の診断で、精度の保証ではない -->
+                  <StackPanel Spacing="4" Margin="0,6,0,0" IsVisible="{Binding Quality.HasReport}">
+                    <TextBlock Classes="caption" Text="{Binding Quality.Playability, StringFormat=解析の品質: {0}}" TextWrapping="Wrap"
+                               AutomationProperties.Name="解析の品質レポート" />
+                    <ItemsControl ItemsSource="{Binding Quality.Rows}">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                          <SelectableTextBlock Classes="caption" TextWrapping="Wrap">
+                            <Run Text="・" /><Run Text="{Binding Message}" /><Run Text=" （" /><Run Text="{Binding Stage}" /><Run Text=" / " /><Run Text="{Binding Range}" /><Run Text=" / " /><Run Text="{Binding Basis}" /><Run Text="）" />
+                          </SelectableTextBlock>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <TextBlock Classes="caption" Text="{Binding Quality.Note}" TextWrapping="Wrap" />
+                  </StackPanel>
                 </StackPanel>
                 <TextBlock Grid.Column="1" Classes="metric" Text="{Binding Karaoke.PositionText}"
                            VerticalAlignment="Bottom" />
