@@ -209,3 +209,68 @@ def test_non_finite_audio_is_an_error_not_silence(tmp_path):
     with sf.SoundFile(tmp_path / "bad.wav") as bad:
         with pytest.raises(ServiceError):
             realign_adjacent(pair(), bad, ScriptedBackend(JOINT), OPTIONS, lambda: None)
+
+
+def overlap_context(tmp_path):
+    """ASR窓が重なる2区間の歌詞を置き、整列段のcontextを返す。"""
+    wave = 0.1 * np.sin(2 * np.pi * 220 * np.arange(2 * RATE) / RATE)
+    sf.write(tmp_path / "vocals.wav", wave, RATE, subtype="FLOAT")
+    rows = [("a", "あい", 0, 60_000), ("b", "いあ", 40_000, 96_000)]
+    segments = [
+        {
+            "id": i,
+            "text": t,
+            "start_sample": s,
+            "end_sample": e,
+            "text_confidence": None,
+            "timing_confidence": None,
+            "source": "asr-fixture",
+        }
+        for i, t, s, e in rows
+    ]
+    lyrics = {"format_version": 1, "analysis_version": 1, "segments": segments}
+    (tmp_path / "input.json").write_text(json.dumps(lyrics), encoding="utf-8")
+    return AnalysisContext(
+        tmp_path, "jobs/alignment/fixture", tmp_path / "vocals.wav", Event(), lambda *_: None
+    )
+
+
+class PerSegmentBackend(ScriptedBackend):
+    """窓の長さで経路を変える: 窓ごとの独立整列は重なり、和集合の共同整列は重ならない。"""
+
+    def emissions(self, samples):
+        return emission(self.path if len(samples) > 20_000 else [0, 1, 1, 0, 2, 2, 0, 0])
+
+
+def load_alignment(tmp_path, written):
+    return [json.loads((tmp_path / name).read_text(encoding="utf-8")) for name in written]
+
+
+def test_joint_realign_is_opt_in_and_off_output_has_no_repair_artifact(tmp_path):
+    context = overlap_context(tmp_path)
+    adapter = AlignmentAdapter(lambda: PerSegmentBackend(JOINT))
+    options = adapter.validate_options({"lyrics_artifact": "input.json"})
+    assert "joint_realign" not in options  # 既定では指紋・成果物が従来と同一
+    written = adapter.analyze(context, options)
+    assert [name.rsplit("/", 1)[1] for name in written] == [
+        "lyrics.json",
+        "alignment.json",
+        "alignment_evidence.json",
+    ]
+
+
+def test_joint_realign_publishes_a_repair_record_and_never_overlaps(tmp_path):
+    context = overlap_context(tmp_path)
+    adapter = AlignmentAdapter(lambda: PerSegmentBackend(JOINT))
+    options = adapter.validate_options({"lyrics_artifact": "input.json", "joint_realign": True})
+    written = adapter.analyze(context, options)
+    assert written[-1].endswith("/alignment_repair.json")
+    lyrics, _, _, repair = load_alignment(tmp_path, written)
+    (group,) = repair["groups"]
+    assert group["line_ids"] == ["a", "b"] and {r["id"] for r in group["before"]} == {"a", "b"}
+    assert group["accepted"] and group["reason"] is None
+    spans = sorted((s["start_sample"], s["end_sample"]) for s in lyrics["segments"])
+    assert all(a[1] <= b[0] for a, b in zip(spans, spans[1:], strict=False))
+    # 再整列前は重なっていた(記録のbeforeから分かる)
+    before = sorted((r["start_sample"], r["end_sample"]) for r in group["before"])
+    assert before[0][1] > before[1][0]

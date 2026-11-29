@@ -33,6 +33,7 @@ class AlignmentOptions(BaseModel):
     unit_kind: Literal["character", "whitespace_word"] = "character"
     min_token_score: float = Field(default=0.05, ge=0, le=1)
     analysis_version: int = Field(default=1, ge=1, le=4_294_967_295)
+    joint_realign: bool = False
 
 
 def aggregate_units(text: str, characters: list[dict], kind: str, segment_id: str) -> list[dict]:
@@ -217,9 +218,13 @@ class AlignmentAdapter:
         self.backend_factory = backend_factory or JapaneseCtcBackend
 
     def validate_options(self, options: dict[str, Any]) -> dict[str, Any]:
-        return validate_adapter_options(
+        parsed = validate_adapter_options(
             AlignmentOptions, options, "Invalid lyric alignment options"
         )
+        if not parsed.get("joint_realign"):
+            # 既定(無効)の時はキーごと除き、成果物・指紋を従来とバイト単位で同一に保つ。
+            parsed.pop("joint_realign", None)
+        return parsed
 
     def analyze(self, context: AnalysisContext, options: dict[str, Any]) -> list[str]:
         context.checkpoint()
@@ -310,6 +315,15 @@ class AlignmentAdapter:
                         context.report(
                             0.1 + 0.8 * (index + 1) / len(original["segments"]), "aligning_lyrics"
                         )
+                    # 音声が開いている間に、時刻が重なる行だけ共同再整列する(無効なら何もしない)。
+                    repairs: list[dict] = []
+                    if options.get("joint_realign") and prepared:
+                        # alignment_repairがこのモジュールを読むため、循環を避けて遅延importする。
+                        from .alignment_repair import repair_overlaps
+
+                        lines, repairs = repair_overlaps(
+                            lines, audio, backend, options, context.checkpoint
+                        )
                 canonical, items = [], []
                 for segment, line in zip(original["segments"], lines, strict=True):
                     timed = line["status"] == "aligned"
@@ -370,14 +384,19 @@ class AlignmentAdapter:
                     **version,
                     "items": [{"target_id": "lyrics", "evidence": metadata}, *items],
                 }
-                return [
-                    context.write_json(name, value)
-                    for name, value in (
-                        ("lyrics.json", {**version, "segments": canonical}),
-                        ("alignment.json", details),
-                        ("alignment_evidence.json", evidence),
-                    )
+                outputs = [
+                    ("lyrics.json", {**version, "segments": canonical}),
+                    ("alignment.json", details),
+                    ("alignment_evidence.json", evidence),
                 ]
+                if options.get("joint_realign"):
+                    outputs.append(
+                        (
+                            "alignment_repair.json",
+                            {**version, "kind": "joint_realign", "groups": repairs},
+                        )
+                    )
+                return [context.write_json(name, value) for name, value in outputs]
         except OSError as error:
             raise ServiceError(
                 "artifact_io", "Could not read or write alignment artifacts", 500

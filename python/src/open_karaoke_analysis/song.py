@@ -14,6 +14,7 @@ from .adapters import AdapterRegistry, AnalysisContext, resolve_artifact, valida
 from .artifact_io import hash_file, read_json_object
 from .contracts import ModelInfo, Role, ServiceError
 from .quality_report import (
+    Attempt,
     BoundarySignal,
     InputRef,
     ModelRef,
@@ -206,6 +207,7 @@ def _quality_report(
     stages: list[dict],
     observed: dict[str, tuple[str, int]],
     prefix: dict[str, str],
+    repairs: list[dict] | None = None,
 ) -> dict:
     """
     {
@@ -213,11 +215,14 @@ def _quality_report(
       処理: [
         1: 歌詞区間の重なりをBoundarySignalにして閾値判定,
         2: 歌詞・音符artifactをInputRefに、各段のモデルをModelRefにする,
-        3: レポートを正規JSONから辞書へ戻して返す
+        3: 共同再整列を採用した行があれば、再整列前の区間で初回レポートを組み、
+           その親hashを持つkind=repairのレポートを返す(無ければ初回レポートを返す),
+        4: レポートを正規JSONから辞書へ戻して返す
       ]
       引数: [
         segments: 検証済み歌詞区間, stages: 段記録,
-        observed: artifact→(sha256,bytes), prefix: 段→出力接頭辞
+        observed: artifact→(sha256,bytes), prefix: 段→出力接頭辞,
+        repairs: 整列段の共同再整列の記録(alignment_repair.jsonのgroups。無ければNone)
       ]
       戻り値: [quality_report辞書]
       副作用: [なし]
@@ -226,15 +231,27 @@ def _quality_report(
     }
     """
     options = QualityOptions()
-    ordered = sorted(segments, key=lambda row: (row["start_sample"], row["end_sample"]))
-    edges = tuple(
-        BoundarySignal(
-            "alignment", after["start_sample"], min(before["end_sample"], after["end_sample"]),
-            min(before["end_sample"], after["end_sample"]) - after["start_sample"],
-        )
-        for before, after in zip(ordered, ordered[1:], strict=False)
-        if before["end_sample"] > after["start_sample"]
-    )  # fmt: skip
+
+    def overlaps(rows: list[dict]) -> tuple[BoundarySignal, ...]:
+        """
+        {
+          責務: [overlaps: 歌詞区間を開始順に並べ、隣り合う区間の重なりを境界信号にする]
+          処理: [1: 開始順に整列, 2: 隣接で前の終端が後の開始を超えるものを信号化]
+          引数: [rows: 歌詞区間]
+          戻り値: [BoundarySignalのtuple]
+        }
+        """
+        ordered = sorted(rows, key=lambda row: (row["start_sample"], row["end_sample"]))
+        return tuple(
+            BoundarySignal(
+                "alignment", after["start_sample"], min(before["end_sample"], after["end_sample"]),
+                min(before["end_sample"], after["end_sample"]) - after["start_sample"],
+            )
+            for before, after in zip(ordered, ordered[1:], strict=False)
+            if before["end_sample"] > after["start_sample"]
+        )  # fmt: skip
+
+    edges = overlaps(segments)
     inputs = tuple(
         InputRef(name, 1, observed[f"{prefix[stage]}/{name}.json"][0])
         for stage, name in (("alignment", "lyrics"), ("notes", "notes"))
@@ -256,13 +273,34 @@ def _quality_report(
                 ).encode()
             ).hexdigest(),
         )
+    accepted = {
+        row["id"]: row for group in (repairs or []) if group["accepted"] for row in group["before"]
+    }
+    initial_edges = overlaps(
+        [
+            {**row, **{k: accepted[row["id"]][k] for k in ("start_sample", "end_sample")}}
+            if row["id"] in accepted
+            else row
+            for row in segments
+        ]
+    )
     report = build_quality_report(
         options=options,
         assessor_version="1",
         inputs=inputs,
         stage_models=models,
-        flags=assess_signals(options, boundaries=edges),
+        flags=assess_signals(options, boundaries=initial_edges if accepted else edges),
     )
+    if accepted:
+        # 採用した再整列は新しいレポートとして出し、再整列前のレポートのhashを親にする。
+        report = build_quality_report(
+            options=options,
+            assessor_version="1",
+            inputs=inputs,
+            stage_models=models,
+            flags=assess_signals(options, boundaries=edges),
+            attempt=Attempt(1, "repair", report.sha256()),
+        )
     return json.loads(report_to_json(report))
 
 
@@ -544,9 +582,13 @@ class SongAdapter:
         }
         # 完了後にJobのmodel_planへ載せる。受付時に確定したプラン自体は変更しない。
         context.runtime_report.update(runtime_report)
+        repairs = None
+        if f"{prefix['alignment']}/alignment_repair.json" in observed:
+            groups = _json(context, f"{prefix['alignment']}/alignment_repair.json").get("groups")
+            repairs = groups if isinstance(groups, list) else None
         context.report(0.98, "song.publishing")
         quality = context.write_json(
-            "quality_report.json", _quality_report(segments, stages, observed, prefix)
+            "quality_report.json", _quality_report(segments, stages, observed, prefix, repairs)
         )
         # 品質レポートも公開artifactなので、Core側の検査に合わせてprovenance資産へ含める。
         quality_digest, quality_size = _digest(resolve_artifact(context.root, quality), context)
