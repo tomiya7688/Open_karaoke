@@ -19,6 +19,9 @@ public sealed record QualityReportView(bool HasReport, string Playability, bool 
     public const string DiagnosticNote =
         "注: 警告は未校正の診断で、歌詞やノートが誤っているとは限りません。解析の精度は保証されません。";
 
+    /// <summary>再整列を採用した曲の注記。採用は「悪化させない」判定で、正しさの保証ではない。</summary>
+    public const string RepairNote = "注: 一部を再解析した結果です（採用は悪化しない場合のみ。正しさは保証されません）。";
+
     private const int SampleRate = 48_000;
 
     /// {
@@ -38,7 +41,8 @@ public sealed record QualityReportView(bool HasReport, string Playability, bool 
     ///   処理: [
     ///     1: nullは空,
     ///     2: format_versionとplayabilityを検証(未知は読めない扱い),
-    ///     3: flagsを行にする(未知コード・不正な行も捨てずに表示する)
+    ///     3: flagsを行にする(未知コード・不正な行も捨てずに表示する),
+    ///     4: attempt.kindがrepairなら再解析の注記を加える(不正な形は主張しない)
     ///   ]
     ///   引数: [report: レポートのJSON(null可)]
     ///   戻り値: [表示用データ]
@@ -59,7 +63,11 @@ public sealed record QualityReportView(bool HasReport, string Playability, bool 
             return Unreadable;
         var rows = flags.EnumerateArray().Select(Row).ToList();
         var blocked = Text(root, "playability") == "blocked";
-        return new QualityReportView(true, playability, blocked, rows, rows.Count == 0 ? "" : DiagnosticNote);
+        var repaired = root.TryGetProperty("attempt", out var attempt) && attempt.ValueKind == JsonValueKind.Object &&
+                       Text(attempt, "kind") == "repair";
+        var note = string.Join(" ", new[] { repaired ? RepairNote : "", rows.Count == 0 ? "" : DiagnosticNote }
+            .Where(part => part.Length > 0));
+        return new QualityReportView(true, playability, blocked, rows, note);
     }
 
     /// {
