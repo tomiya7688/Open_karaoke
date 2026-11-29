@@ -76,7 +76,9 @@ def _by_score(rows: list[tuple[float, float]]) -> list[dict]:
     return table
 
 
-def evaluate(corpus: Path, reference: dict, work: Path) -> dict:
+def evaluate(
+    corpus: Path, reference: dict, work: Path, substitute: dict[str, str] | None = None
+) -> dict:
     """
     {
       責務: [evaluate: 各曲を実モデルで整列し、参照との開始・終了の差を集計する]
@@ -85,7 +87,10 @@ def evaluate(corpus: Path, reference: dict, work: Path) -> dict:
         2: 整列の観測区間(低scoreの文字も含む)を音節へ集め、参照区間との差を測る,
         3: 失敗した曲は理由を残し、全体を集計する
       ]
-      引数: [corpus: PJS展開先, reference: pjs_referenceの出力のsongs, work: モデル置き場兼作業場所]
+      引数: [
+        corpus: PJS展開先, reference: pjs_referenceの出力のsongs, work: モデル置き場兼作業場所,
+        substitute: 語彙外の仮名を1文字ずつ置き換える対応(測定用。省略時は置換しない)
+      ]
       戻り値: [曲ごとの結果と全体の集計]
       副作用: [workへ一時ファイルを書く。モデルが無ければ取得を試みる]
       エラー: [なし(曲ごとの失敗は結果へ記録)]
@@ -98,11 +103,13 @@ def evaluate(corpus: Path, reference: dict, work: Path) -> dict:
     from .contracts import ServiceError
 
     adapter = AlignmentAdapter()
-    songs, starts, ends, scored_rows = {}, [], [], []
+    songs, starts, ends, scored_rows, end_rows = {}, [], [], [], []
     for name in sorted(reference):
         audio, rate = sf.read(corpus / name / f"{name}_song.wav", dtype="float32")
         sf.write(work / "vocals.wav", audio, rate, subtype="FLOAT")
         units, text = reference[name]["units"], reference[name]["text"]
+        # 置換は1文字対1文字なので、音節の文字位置は変わらない。
+        text = "".join((substitute or {}).get(c, c) for c in text)
         segment = {
             "id": "line-1", "text": text, "start_sample": 0, "end_sample": len(audio),
             "text_confidence": None, "timing_confidence": None, "source": "pjs",
@@ -139,6 +146,7 @@ def evaluate(corpus: Path, reference: dict, work: Path) -> dict:
             ends.append((b - units[index]["end_sample"]) / 48)
             if index in scores:
                 scored_rows.append((scores[index], starts[-1]))
+                end_rows.append((scores[index], ends[-1]))
         songs[name] = {
             "status": line["status"],
             "flags": line["flags"],
@@ -157,6 +165,7 @@ def evaluate(corpus: Path, reference: dict, work: Path) -> dict:
             "start": _summary(starts),
             "end": _summary(ends),
             "start_error_by_min_char_score": _by_score(scored_rows),
+            "end_error_by_min_char_score": _by_score(end_rows),
         },
     }
 
@@ -166,7 +175,10 @@ def main(argv: list[str] | None = None) -> int:
     {
       責務: [main: PJS参照を実モデルで評価し、集計と曲ごとの結果をJSONへ書く]
       処理: [1: 引数を読む, 2: 参照を読む, 3: 評価する, 4: JSONを書き集計を表示する]
-      引数: [argv: corpus(展開先), reference(pjs_referenceの出力), output, --work(モデル置き場)]
+      引数: [
+        argv: corpus(展開先), reference(pjs_referenceの出力), output,
+        --work(作業場所), --substitute(語彙外の仮名の置換)
+      ]
       戻り値: [終了コード(0)]
       副作用: [出力JSONとworkへの書込み、モデル取得]
     }
@@ -176,11 +188,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("reference", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--work", type=Path, default=None)
+    parser.add_argument(
+        "--substitute", default="", help="語彙外の仮名の置換。例: ぃ=い,ぇ=え,ぉ=お,ぷ=ぶ"
+    )
     arguments = parser.parse_args(argv)
+    substitute: dict[str, str] = {}
+    for item in filter(None, arguments.substitute.split(",")):
+        source, _, target = item.partition("=")
+        if len(source) != 1 or len(target) != 1:
+            parser.error(f"--substitute は「1文字=1文字」をカンマ区切りで指定してください: {item}")
+        substitute[source] = target
     reference = json.loads(arguments.reference.read_text(encoding="utf-8"))["songs"]
     work = arguments.work or Path(tempfile.mkdtemp(prefix="pjs-eval-"))
     work.mkdir(parents=True, exist_ok=True)
-    result = evaluate(arguments.corpus, reference, work)
+    result = evaluate(arguments.corpus, reference, work, substitute or None)
     arguments.output.parent.mkdir(parents=True, exist_ok=True)
     arguments.output.write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
     print(json.dumps(result["summary"], ensure_ascii=False, indent=1))
