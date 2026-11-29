@@ -14,6 +14,7 @@ from typing import Any
 
 from .alignment import (
     aggregate_units,
+    extend_to_next_onset,
     needs_inference,
     read_segment_audio,
     segment_emissions,
@@ -143,7 +144,8 @@ def realign_adjacent(
     if spans is None:
         return _reject("no_ctc_path", original)
     minimum = options["min_token_score"]
-    if any(span.score < minimum for span in spans):
+    onset = options.get("onset_timing", False)
+    if not onset and any(span.score < minimum for span in spans):
         mean = sum(span.score for span in spans) / len(spans)
         return _reject("low_acoustic_score", original, mean)
     placed = iter(spans)
@@ -169,6 +171,8 @@ def realign_adjacent(
                     "observed_span": {"start_sample": first, "end_sample": last},
                 }
             )
+        if onset:
+            extend_to_next_onset(rows)
         result.append(
             {
                 "id": line["id"],
