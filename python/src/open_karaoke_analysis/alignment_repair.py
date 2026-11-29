@@ -17,6 +17,7 @@ from .alignment import (
     needs_inference,
     read_segment_audio,
     segment_emissions,
+    token_char,
 )
 from .alignment_text import RATE, normalized_chars
 from .ctc_alignment import align_tokens, frame_samples
@@ -122,7 +123,10 @@ def realign_adjacent(
         return _reject("no_alignable_text")
     if total > MAX_CHARS:
         return _reject("text_too_large")
-    if any(c["char"] not in backend.vocabulary for chars in per_line for c in chars):
+    substitute = options.get("substitute_unsupported", False)
+    if any(
+        token_char(c["char"], backend.vocabulary, substitute) is None for ch in per_line for c in ch
+    ):
         return _reject("out_of_vocabulary")
     original = _original_mean(lines)
     mono, audio_flags, non_silent = read_segment_audio(audio, start, end)
@@ -131,7 +135,10 @@ def realign_adjacent(
     checkpoint()
     emissions = segment_emissions(backend, mono)
     checkpoint()
-    tokens = [backend.vocabulary[c["char"]] for chars in per_line for c in chars]
+    resolved = [
+        token_char(c["char"], backend.vocabulary, substitute) for ch in per_line for c in ch
+    ]
+    tokens = [backend.vocabulary[r[0]] for r in resolved]
     spans = align_tokens(emissions, tokens, backend.blank_id, checkpoint)
     if spans is None:
         return _reject("no_ctc_path", original)
@@ -145,6 +152,7 @@ def realign_adjacent(
         rows = []
         for char in chars:
             span = next(placed)
+            changed = token_char(char["char"], backend.vocabulary, substitute)
             first, last = frame_samples(
                 span.start_frame, span.end_frame, len(emissions), start, end
             )
@@ -153,6 +161,7 @@ def realign_adjacent(
             rows.append(
                 {
                     **char,
+                    **({"substituted_as": changed[0]} if changed and changed[1] else {}),
                     "start_sample": first,
                     "end_sample": last,
                     "status": "aligned",
@@ -174,7 +183,12 @@ def realign_adjacent(
                 # 窓の重なりは再整列後も残るため、そのレビュー印だけ引き継ぐ。
                 "flags": [
                     *audio_flags,
-                    *(f for f in line.get("flags", []) if f == "overlapping_asr_windows_review"),
+                    *(
+                        f
+                        for f in line.get("flags", [])
+                        if f
+                        in ("overlapping_asr_windows_review", "unsupported_characters_substituted")
+                    ),
                     "joint_realigned",
                 ],
                 "words": aggregate_units(line["text"], rows, options["unit_kind"], line["id"]),

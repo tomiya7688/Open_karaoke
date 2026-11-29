@@ -285,3 +285,57 @@ def test_scored_lines_are_not_worsened_even_when_a_neighbour_is_unscored(audio):
         [scored, unscored], audio, ScriptedBackend(JOINT), OPTIONS, lambda: None
     )
     assert not outcome.accepted and outcome.reason == "score_regressed"
+
+
+class KatakanaBackend(ScriptedBackend):
+    """ひらがなの「ぃ」が語彙に無く、カタカナの「ィ」だけがある語彙のbackend。"""
+
+    vocabulary = {"あ": 1, "ィ": 2}
+
+
+def test_substitution_is_opt_in_same_sound_only_and_recorded(tmp_path):
+    from open_karaoke_analysis.alignment import token_char
+
+    vocab = {"ィ": 1, "プ": 2, "ぞ": 3, "じ": 4}
+    assert token_char("ぃ", vocab, False) is None
+    assert token_char("ぃ", vocab, True) == ("ィ", True)
+    assert token_char("ぷ", vocab, True) == ("プ", True)
+    assert token_char("ゾ", vocab, True) == ("ぞ", True)
+    assert token_char("ぢ", vocab, True) == ("じ", True)
+    assert token_char("ぶ", vocab, True) is None  # 別の音(ぷ→ぶ型)には置き換えない
+    assert token_char("ぞ", vocab, True) == ("ぞ", False)
+
+
+def test_substituted_characters_keep_their_text_and_are_flagged(tmp_path):
+    wave = 0.1 * np.sin(2 * np.pi * 220 * np.arange(RATE) / RATE)
+    sf.write(tmp_path / "vocals.wav", wave, RATE, subtype="FLOAT")
+    segment = {
+        "id": "line-1", "text": "あぃ", "start_sample": 0, "end_sample": RATE,
+        "text_confidence": None, "timing_confidence": None, "source": "asr-fixture",
+    }  # fmt: skip
+    lyrics = {"format_version": 1, "analysis_version": 1, "segments": [segment]}
+    (tmp_path / "input.json").write_text(json.dumps(lyrics), encoding="utf-8")
+    adapter = AlignmentAdapter(lambda: KatakanaBackend([0, 1, 1, 0, 2, 2, 0]))
+    context = AnalysisContext(
+        tmp_path, "jobs/a/b", tmp_path / "vocals.wav", Event(), lambda *_: None
+    )
+
+    def line_for(extra):
+        options = adapter.validate_options({"lyrics_artifact": "input.json", **extra})
+        written = adapter.analyze(context, options)
+        return options, json.loads((tmp_path / written[1]).read_text(encoding="utf-8"))["lines"][0]
+
+    off_options, off = line_for({})
+    assert "substitute_unsupported" not in off_options and "out_of_vocabulary" in off["flags"]
+    on_options, on = line_for({"substitute_unsupported": True})
+    assert "out_of_vocabulary" not in on["flags"]
+    assert "unsupported_characters_substituted" in on["flags"]
+    assert [c["char"] for c in on["characters"]] == ["あ", "ぃ"]  # 元の文字は保つ
+    assert [c.get("substituted_as") for c in on["characters"]] == [None, "ィ"]
+    with sf.SoundFile(tmp_path / "vocals.wav") as handle:
+        repaired = realign_adjacent(
+            [on], handle, KatakanaBackend([0, 1, 1, 0, 2, 2, 0]), on_options, context.checkpoint
+        )
+    assert repaired.accepted  # 初回と共同再整列で同じ置換が使われる
+    assert repaired.lines[0]["characters"][1]["substituted_as"] == "ィ"
+    assert "unsupported_characters_substituted" in repaired.lines[0]["flags"]

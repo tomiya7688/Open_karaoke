@@ -77,7 +77,11 @@ def _by_score(rows: list[tuple[float, float]]) -> list[dict]:
 
 
 def evaluate(
-    corpus: Path, reference: dict, work: Path, substitute: dict[str, str] | None = None
+    corpus: Path,
+    reference: dict,
+    work: Path,
+    substitute: dict[str, str] | None = None,
+    product_substitution: bool = False,
 ) -> dict:
     """
     {
@@ -89,7 +93,8 @@ def evaluate(
       ]
       引数: [
         corpus: PJS展開先, reference: pjs_referenceの出力のsongs, work: モデル置き場兼作業場所,
-        substitute: 語彙外の仮名を1文字ずつ置き換える対応(測定用。省略時は置換しない)
+        substitute: 語彙外の仮名を1文字ずつ置き換える対応(測定用。省略時は置換しない),
+        product_substitution: 製品の`substitute_unsupported`(同音の別表記への置換)を有効にするか
       ]
       戻り値: [曲ごとの結果と全体の集計]
       副作用: [workへ一時ファイルを書く。モデルが無ければ取得を試みる]
@@ -123,7 +128,12 @@ def evaluate(
         )
         try:
             written = adapter.analyze(
-                context, adapter.validate_options({"lyrics_artifact": "lyrics.json"})
+                context,
+                adapter.validate_options(
+                    {"lyrics_artifact": "lyrics.json", "substitute_unsupported": True}
+                    if product_substitution
+                    else {"lyrics_artifact": "lyrics.json"}
+                ),
             )
         except ServiceError as error:
             songs[name] = {"error": error.detail.code}
@@ -177,7 +187,8 @@ def main(argv: list[str] | None = None) -> int:
       処理: [1: 引数を読む, 2: 参照を読む, 3: 評価する, 4: JSONを書き集計を表示する]
       引数: [
         argv: corpus(展開先), reference(pjs_referenceの出力), output,
-        --work(作業場所), --substitute(語彙外の仮名の置換)
+        --work(作業場所), --substitute(語彙外の仮名の置換),
+        --product-substitution(製品の同音置換を有効にする)
       ]
       戻り値: [終了コード(0)]
       副作用: [出力JSONとworkへの書込み、モデル取得]
@@ -188,6 +199,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("reference", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--work", type=Path, default=None)
+    parser.add_argument(
+        "--product-substitution", action="store_true", help="製品の substitute_unsupported を使う"
+    )
     parser.add_argument(
         "--substitute", default="", help="語彙外の仮名の置換。例: ぃ=い,ぇ=え,ぉ=お,ぷ=ぶ"
     )
@@ -201,7 +215,9 @@ def main(argv: list[str] | None = None) -> int:
     reference = json.loads(arguments.reference.read_text(encoding="utf-8"))["songs"]
     work = arguments.work or Path(tempfile.mkdtemp(prefix="pjs-eval-"))
     work.mkdir(parents=True, exist_ok=True)
-    result = evaluate(arguments.corpus, reference, work, substitute or None)
+    result = evaluate(
+        arguments.corpus, reference, work, substitute or None, arguments.product_substitution
+    )
     arguments.output.parent.mkdir(parents=True, exist_ok=True)
     arguments.output.write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
     print(json.dumps(result["summary"], ensure_ascii=False, indent=1))
