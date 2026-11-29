@@ -84,6 +84,18 @@ PY
   step "Cargo.lock 不変" git diff --exit-code -- Cargo.lock
 else skip "Rust検査"; fi
 
+if changed '^gui/'; then
+  # dotnetは~/.dotnet(dotnet-install.sh)にあることがある。無ければ検査できないことをUNVERIFIEDで残す。
+  export PATH="$PATH:$HOME/.dotnet" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
+  if command -v dotnet >/dev/null 2>&1; then
+    step "dotnet build (sln)" dotnet build gui/OpenKaraoke.sln --configuration Release -nologo -v:q
+    step "dotnet format --verify-no-changes" dotnet format gui/OpenKaraoke.sln --verify-no-changes --no-restore
+    step "dotnet run Client.Tests --unit" dotnet run --project gui/OpenKaraoke.Client.Tests --configuration Release --no-build -- --unit
+  else
+    SUMMARY+="UNVERIFIED  GUI検査: dotnetが無いためbuild/format/--unitを実行していない"$'\n'
+  fi
+else skip "GUI検査"; fi
+
 printf '\n== check_ci_local 要約 (base=%s) ==\n%s' "$BASE" "$SUMMARY"
 rm -f /tmp/ci_local_$$.log /tmp/ci_clippy_$$.log
 if [ "$FAILS" -gt 0 ]; then echo "結果: FAIL ($FAILS)"; exit 1; fi

@@ -211,6 +211,14 @@ public interface ICoreApi
     Task<SongBundle> GetSongAsync(Guid id, CancellationToken cancellationToken = default);
 
     /// {
+    ///   責務: [GetQualityReportAsync: 曲の品質レポートを読む。レポートが無い曲(古い取込など)はnull]
+    ///   引数: [id: 曲ID, cancellationToken: 中断]
+    ///   戻り値: [レポートのJSON。無ければnull]
+    /// }
+    Task<JsonElement?> GetQualityReportAsync(Guid id, CancellationToken cancellationToken = default) =>
+        Task.FromResult<JsonElement?>(null);
+
+    /// {
     ///   責務: [EditSongAsync: 曲の歌詞・ノートの手編集を原子的に保存する(PATCH /songs/{id})]
     ///   引数: [id: 曲ID, request: base_generationと編集op, cancellationToken: 中断]
     ///   戻り値: [保存後の世代と再生成待ちartifact]
@@ -484,6 +492,27 @@ public sealed class CoreApiClient : ICoreApi, IDisposable
         if (bundle.Song is null || !Guid.TryParse(bundle.Song.SongId, out var returned) || returned != id)
             throw new InvalidDataException("Core returned another song.");
         return bundle;
+    }
+
+    /// {
+    ///   責務: [GetQualityReportAsync: 曲の品質レポートをそのまま取得する(解釈は`QualityReportView`)]
+    ///   処理: [1: GET /songs/{id}/quality-report, 2: 404はレポート無し(null), 3: それ以外の失敗は例外]
+    ///   引数: [id: 曲ID, cancellationToken: 中断]
+    ///   戻り値: [レポートのJSON。無ければnull]
+    ///   エラー: [CoreApiException: 404以外のCoreの失敗(422=未対応版/壊れ, 413=巨大), InvalidDataException: 形式不正]
+    /// }
+    public async Task<JsonElement?> GetQualityReportAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        if (id == Guid.Empty) throw new ArgumentException("Empty song ID.", nameof(id));
+        try
+        {
+            return await SendAsync<JsonElement>(HttpMethod.Get, $"songs/{id:D}/quality-report", null, cancellationToken, SongResponseLimit, SongDeadline)
+                .ConfigureAwait(false);
+        }
+        catch (CoreApiException error) when (error.StatusCode == HttpStatusCode.NotFound)
+        {
+            return null;
+        }
     }
 
     /// {

@@ -61,7 +61,7 @@ Run one command before opening or updating a PR:
 pwsh scripts/check_local.ps1
 ```
 
-On the cloud container (no `pwsh`), run `bash scripts/check_ci_local.sh` instead: it runs the same commands as `ci.yml` / `song-import.yml` for the changed areas and fails only on clippy findings in changed lines (the local clippy can be newer than CI's `stable`).
+On the cloud container (no `pwsh`), run `bash scripts/check_ci_local.sh` instead: it runs the same commands as `ci.yml` / `song-import.yml` for the changed areas and fails only on clippy findings in changed lines (the local clippy can be newer than CI's `stable`). When `gui/` changes it also runs `dotnet build`, `dotnet format --verify-no-changes` and `OpenKaraoke.Client.Tests -- --unit` if `dotnet` is installed (e.g. via `dotnet-install.sh` into `~/.dotnet`); otherwise it records UNVERIFIED.
 
 It compares `origin/main` (no fetch; run `git fetch` yourself) with committed, uncommitted and
 untracked changes, then selects the checks automatically:
