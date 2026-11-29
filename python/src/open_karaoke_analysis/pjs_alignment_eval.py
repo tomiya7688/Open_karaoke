@@ -105,6 +105,7 @@ def evaluate(
     substitute: dict[str, str] | None = None,
     product_substitution: bool = False,
     onset_timing: bool = False,
+    accompaniment_db: float | None = None,
 ) -> dict:
     """
     {
@@ -118,7 +119,8 @@ def evaluate(
         corpus: PJS展開先, reference: pjs_referenceの出力のsongs, work: モデル置き場兼作業場所,
         substitute: 語彙外の仮名を1文字ずつ置き換える対応(測定用。省略時は置換しない),
         product_substitution: 製品の`substitute_unsupported`(同音の別表記への置換)を有効にするか,
-        onset_timing: 製品の`onset_timing`を有効にし、公開された文字の時刻(start/end)で測るか
+        onset_timing: 製品の`onset_timing`を有効にし、公開された文字の時刻(start/end)で測るか,
+        accompaniment_db: 指定すると、自作の伴奏を歌声対伴奏の比(dB)で混ぜて整列する(分離なし)
       ]
       戻り値: [曲ごとの結果と全体の集計]
       副作用: [workへ一時ファイルを書く。モデルが無ければ取得を試みる]
@@ -136,6 +138,11 @@ def evaluate(
     next_start_errors: list[float] = []
     for name in sorted(reference):
         audio, rate = sf.read(corpus / name / f"{name}_song.wav", dtype="float32")
+        if accompaniment_db is not None:
+            from .pjs_accompaniment import mix, synthesize
+
+            accompaniment = synthesize(corpus / name / f"{name}.mid", len(audio), rate)
+            audio = mix(audio, accompaniment, accompaniment_db)
         sf.write(work / "vocals.wav", audio, rate, subtype="FLOAT")
         units, text = reference[name]["units"], reference[name]["text"]
         # 置換は1文字対1文字なので、音節の文字位置は変わらない。
@@ -247,6 +254,12 @@ def main(argv: list[str] | None = None) -> int:
         "--onset-timing", action="store_true", help="製品の onset_timing を使い、公開時刻で測る"
     )
     parser.add_argument(
+        "--accompaniment-db",
+        type=float,
+        default=None,
+        help="自作の伴奏を歌声対伴奏の比(dB)で混ぜる",
+    )
+    parser.add_argument(
         "--product-substitution", action="store_true", help="製品の substitute_unsupported を使う"
     )
     parser.add_argument(
@@ -269,6 +282,7 @@ def main(argv: list[str] | None = None) -> int:
         substitute or None,
         arguments.product_substitution,
         arguments.onset_timing,
+        arguments.accompaniment_db,
     )
     arguments.output.parent.mkdir(parents=True, exist_ok=True)
     arguments.output.write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
