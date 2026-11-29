@@ -131,6 +131,7 @@ def evaluate(
 
     adapter = AlignmentAdapter()
     songs, starts, ends, scored_rows, end_rows = {}, [], [], [], []
+    next_start_errors: list[float] = []
     for name in sorted(reference):
         audio, rate = sf.read(corpus / name / f"{name}_song.wav", dtype="float32")
         sf.write(work / "vocals.wav", audio, rate, subtype="FLOAT")
@@ -173,6 +174,16 @@ def evaluate(
             spans[index] = (min(a, span["start_sample"]), max(b, span["end_sample"]))
             if char.get("score") is not None:
                 scores[index] = min(scores.get(index, 1.0), char["score"])
+        for index, (_, _b) in spans.items():
+            # 参照上で直後の音節と隙間なく続く音節は、「終了=次の音節の開始」で比べる。
+            following = spans.get(index + 1)
+            gap = (
+                units[index + 1]["start_sample"] - units[index]["end_sample"]
+                if index + 1 < len(units)
+                else None
+            )
+            if following is not None and gap is not None and 0 <= gap <= 960:
+                next_start_errors.append((following[0] - units[index]["end_sample"]) / 48)
         for index, (a, b) in spans.items():
             starts.append((a - units[index]["start_sample"]) / 48)
             ends.append((b - units[index]["end_sample"]) / 48)
@@ -197,6 +208,8 @@ def evaluate(
             "start": _summary(starts),
             "start_signed": _signed(starts),
             "end_signed": _signed(ends),
+            "end_as_next_start": _summary(next_start_errors),
+            "end_as_next_start_signed": _signed(next_start_errors),
             "end": _summary(ends),
             "start_error_by_min_char_score": _by_score(scored_rows),
             "end_error_by_min_char_score": _by_score(end_rows),
