@@ -35,6 +35,7 @@ class AlignmentOptions(BaseModel):
     analysis_version: int = Field(default=1, ge=1, le=4_294_967_295)
     joint_realign: bool = False
     substitute_unsupported: bool = False
+    onset_timing: bool = False
 
 
 # 語彙に無い仮名の、発音が同じとみなせる代替(現代仮名遣いで同音)。書記だけが違う。
@@ -75,6 +76,34 @@ def token_char(char: str, vocabulary: dict, substitute: bool) -> tuple[str, bool
         if candidate is not None and candidate in vocabulary:
             return candidate, True
     return None
+
+
+# onset_timing: 次の出だしまでの隙間がこれ以下なら、終了を次の出だしまで延ばす(48 kHz sample)。
+HOLD_MAX_SAMPLES = 3 * RATE // 2
+
+
+def extend_to_next_onset(rows: list[dict]) -> None:
+    """
+    {
+      責務: [extend_to_next_onset: 文字の終了を、続く文字の出だしまで延ばす]
+      処理: [
+        1: 隣り合う文字の隙間を測る,
+        2: 隙間が上限以下なら終了を次の出だしにする,
+        3: 上限を超える隙間(休符・息継ぎ)は延ばさない
+      ]
+      引数: [rows: 時刻順の文字(start_sample/end_sampleを持つ)。その場で更新する]
+      戻り値: []
+      副作用: [rowsのend_sampleを更新する]
+      補足: [
+        CTCは文字を出だし付近の短い区間に置くので、終了が実際より早く出るための補正。
+        休符の前の最後の文字は延ばさない。延ばした値は推定で、実際の発声の終わりとは限らない
+      ]
+    }
+    """
+    for row, following in zip(rows, rows[1:], strict=False):
+        gap = following["start_sample"] - row["end_sample"]
+        if 0 < gap <= HOLD_MAX_SAMPLES:
+            row["end_sample"] = following["start_sample"]
 
 
 def aggregate_units(text: str, characters: list[dict], kind: str, segment_id: str) -> list[dict]:
@@ -237,10 +266,14 @@ def align_segment(
                 )
                 char["score"] = span.score
                 char["observed_span"] = {"start_sample": start, "end_sample": end}
-                if span.score >= options["min_token_score"]:
+                # onset_timing: 点数が低くても出だしは近いため、経路が取れた文字を採用する。
+                if options.get("onset_timing") or span.score >= options["min_token_score"]:
                     char.update(start_sample=start, end_sample=end, status="aligned")
                 else:
                     char["reason"] = "low_acoustic_score"
+            if options.get("onset_timing"):
+                extend_to_next_onset(chars)
+                line["flags"].append("onset_timing")
             if all(char["status"] == "aligned" for char in chars):
                 line.update(
                     status="aligned",
@@ -287,7 +320,7 @@ class AlignmentAdapter:
         parsed = validate_adapter_options(
             AlignmentOptions, options, "Invalid lyric alignment options"
         )
-        for flag in ("joint_realign", "substitute_unsupported"):
+        for flag in ("joint_realign", "substitute_unsupported", "onset_timing"):
             if not parsed.get(flag):
                 # 既定(無効)の時はキーごと除き、成果物・指紋を従来とバイト単位で同一に保つ。
                 parsed.pop(flag, None)

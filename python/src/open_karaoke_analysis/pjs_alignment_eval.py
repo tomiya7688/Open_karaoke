@@ -104,6 +104,7 @@ def evaluate(
     work: Path,
     substitute: dict[str, str] | None = None,
     product_substitution: bool = False,
+    onset_timing: bool = False,
 ) -> dict:
     """
     {
@@ -116,7 +117,8 @@ def evaluate(
       引数: [
         corpus: PJS展開先, reference: pjs_referenceの出力のsongs, work: モデル置き場兼作業場所,
         substitute: 語彙外の仮名を1文字ずつ置き換える対応(測定用。省略時は置換しない),
-        product_substitution: 製品の`substitute_unsupported`(同音の別表記への置換)を有効にするか
+        product_substitution: 製品の`substitute_unsupported`(同音の別表記への置換)を有効にするか,
+        onset_timing: 製品の`onset_timing`を有効にし、公開された文字の時刻(start/end)で測るか
       ]
       戻り値: [曲ごとの結果と全体の集計]
       副作用: [workへ一時ファイルを書く。モデルが無ければ取得を試みる]
@@ -153,9 +155,11 @@ def evaluate(
             written = adapter.analyze(
                 context,
                 adapter.validate_options(
-                    {"lyrics_artifact": "lyrics.json", "substitute_unsupported": True}
-                    if product_substitution
-                    else {"lyrics_artifact": "lyrics.json"}
+                    {
+                        "lyrics_artifact": "lyrics.json",
+                        **({"substitute_unsupported": True} if product_substitution else {}),
+                        **({"onset_timing": True} if onset_timing else {}),
+                    }
                 ),
             )
         except ServiceError as error:
@@ -167,6 +171,9 @@ def evaluate(
         scores: dict[int, float] = {}
         for char in line["characters"]:
             span = char.get("observed_span")
+            if onset_timing and char.get("start_sample") is not None:
+                # 公開された(採用された)時刻で測る。終了は次の出だしまで延びている。
+                span = {"start_sample": char["start_sample"], "end_sample": char["end_sample"]}
             if span is None:
                 continue
             index = max(i for i, o in enumerate(offsets) if char["char_start"] >= o)
@@ -237,6 +244,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("output", type=Path)
     parser.add_argument("--work", type=Path, default=None)
     parser.add_argument(
+        "--onset-timing", action="store_true", help="製品の onset_timing を使い、公開時刻で測る"
+    )
+    parser.add_argument(
         "--product-substitution", action="store_true", help="製品の substitute_unsupported を使う"
     )
     parser.add_argument(
@@ -253,7 +263,12 @@ def main(argv: list[str] | None = None) -> int:
     work = arguments.work or Path(tempfile.mkdtemp(prefix="pjs-eval-"))
     work.mkdir(parents=True, exist_ok=True)
     result = evaluate(
-        arguments.corpus, reference, work, substitute or None, arguments.product_substitution
+        arguments.corpus,
+        reference,
+        work,
+        substitute or None,
+        arguments.product_substitution,
+        arguments.onset_timing,
     )
     arguments.output.parent.mkdir(parents=True, exist_ok=True)
     arguments.output.write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")

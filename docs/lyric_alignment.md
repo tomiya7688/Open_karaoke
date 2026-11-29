@@ -93,6 +93,20 @@ re-alignment (#108.4b) share one helper, so they cannot disagree. Substitution
 does not claim the alignment is correct; characters still unresolved keep the
 `out_of_vocabulary` rejection.
 
+Optional `onset_timing` (default off; dropped from the options when off so artifacts
+stay byte-identical): every character that received a CTC path is published as
+aligned, regardless of its emission score, and each character's end is extended to
+the next character's start when the gap is at most 1.5 s (`HOLD_MAX_SAMPLES`). A
+longer gap (a rest or breath) is left as the character's own short span, the
+last character of a line keeps its own end, and characters that already touch or
+overlap are not trimmed (only a positive gap is closed). Rationale (measured on PJS, one singer,
+see `dataset_evaluation.md`): onset times stay close even for low-score characters,
+and CTC spans end early. The extended end is an estimate, not an observed offset.
+Under this option `aligned` no longer implies that every character met
+`min_token_score`; consumers that need that (quality flags) must read the line flag
+`onset_timing` and the per-character `score`. The line gets the flag `onset_timing`; `observed_span` and `score` keep the raw
+values. The joint re-alignment (#108.4b) applies the same rules.
+
 Reference mapping is bounded monotonic character matching, not phonetic matching.
 The unmodified reference and ASR are preserved along with equal/replace/insert/delete
 spans. Reference lines receive timing only when all normalized characters map to

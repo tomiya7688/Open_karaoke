@@ -339,3 +339,51 @@ def test_substituted_characters_keep_their_text_and_are_flagged(tmp_path):
     assert repaired.accepted  # 初回と共同再整列で同じ置換が使われる
     assert repaired.lines[0]["characters"][1]["substituted_as"] == "ィ"
     assert "unsupported_characters_substituted" in repaired.lines[0]["flags"]
+
+
+def test_onset_timing_extends_ends_to_the_next_onset_but_not_across_a_rest():
+    from open_karaoke_analysis.alignment import HOLD_MAX_SAMPLES, extend_to_next_onset
+
+    rows = [
+        {"start_sample": 0, "end_sample": 100},
+        {"start_sample": 4_800, "end_sample": 4_900},
+        {"start_sample": 4_900 + HOLD_MAX_SAMPLES + 1, "end_sample": 99_999},
+    ]
+    extend_to_next_onset(rows)
+    assert rows[0]["end_sample"] == 4_800  # 隙間なく続くので次の出だしまで延ばす
+    assert rows[1]["end_sample"] == 4_900  # 休符を挟むので延ばさない
+    assert rows[2]["end_sample"] == 99_999  # 最後の文字はそのまま
+    touching = [{"start_sample": 0, "end_sample": 50}, {"start_sample": 50, "end_sample": 90}]
+    extend_to_next_onset(touching)
+    assert touching[0]["end_sample"] == 50
+
+
+def test_onset_timing_is_opt_in_and_accepts_low_score_characters(tmp_path):
+    wave = 0.1 * np.sin(2 * np.pi * 220 * np.arange(RATE) / RATE)
+    sf.write(tmp_path / "vocals.wav", wave, RATE, subtype="FLOAT")
+    segment = {
+        "id": "line-1", "text": "あい", "start_sample": 0, "end_sample": RATE,
+        "text_confidence": None, "timing_confidence": None, "source": "asr-fixture",
+    }  # fmt: skip
+    lyrics = {"format_version": 1, "analysis_version": 1, "segments": [segment]}
+    (tmp_path / "input.json").write_text(json.dumps(lyrics), encoding="utf-8")
+    # 「い」が弱い(低score)経路: 緩めないと行は整列済みにならない。
+    weak = [0, 1, 1, 0, 2, 0, 0, 0, 0, 0]
+    adapter = AlignmentAdapter(lambda: ScriptedBackend(weak))
+    context = AnalysisContext(
+        tmp_path, "jobs/o/n", tmp_path / "vocals.wav", Event(), lambda *_: None
+    )
+
+    def line_for(extra):
+        options = adapter.validate_options(
+            {"lyrics_artifact": "input.json", "min_token_score": 0.995, **extra}
+        )
+        written = adapter.analyze(context, options)
+        return options, json.loads((tmp_path / written[1]).read_text(encoding="utf-8"))["lines"][0]
+
+    off_options, off = line_for({})
+    assert "onset_timing" not in off_options and off["status"] == "unaligned"
+    _, on = line_for({"onset_timing": True})
+    assert on["status"] == "aligned" and "onset_timing" in on["flags"]
+    first, second = on["characters"]
+    assert first["end_sample"] == second["start_sample"]  # 終了は次の出だしまで延びる
