@@ -72,6 +72,18 @@ GUIから元音源を選ぶだけで、正規化→全曲解析→検査→SongL
 | 36.4a | **実装済み**: `SongIngestFlow`（`gui/OpenKaraoke.Client`）。連鎖の組立て・段別の失敗・現在段だけの取消。`CreateJobRequest`に`audio_import`/`song_import`、`JobSnapshot`に`imported_song`を追加 | 36.1〜36.3 | `Client.Tests`の5契約（段順・失敗で後続を作らない・取消・不正入力・要求本文）。**画面（ファイル選択・進捗・曲一覧反映）と`ShellViewModel`結線は36.4bで未実装** |
 | 36.4b | **実装済み**: `SongImportViewModel`（入力検証・進捗・取消・切断で破棄）、`ShellViewModel`結線（完了後に曲一覧を再取得して選択）、「曲の取り込み」タブ（パス・参照ダイアログ・曲名・取込/取消・進捗）。重複取込の警告は未実装 | 36.2, 36.3, #15 | `Client.Tests`の4契約（入力検証・成功/失敗・取消/切断・Shell結線）。**`Gui.Smoke`での描画確認と実機操作は未実施（Unverified）** |
 
+## 36.5 実曲通し確認の手順（未実施・Unverified）
+
+CIはモック・合成音源のため、次は利用者の環境でだけ確認できる。結果は「実測」として記録し、モックの成功を精度の根拠にしない。
+
+| 手順 | 操作 | 確認する点 |
+|---|---|---|
+| 1 | `OPEN_KARAOKE_FFMPEG`/`OPEN_KARAOKE_FFPROBE`（LGPLビルド）とPythonの解析環境を用意し、`dotnet run --project gui/OpenKaraoke.Gui`で起動する | Coreに接続できる |
+| 2 | 「曲の取り込み」タブで非公開の実曲（mp3等・数分）を指定して取込む | 3段（変換→解析→登録）が順に進み、完了で曲一覧に出て選択される |
+| 3 | 取込中に取消す／存在しないパスで取込む | 現在の段だけ止まり曲が登録されない／`audio_source_not_found`の失敗が表示される |
+| 4 | 同じ曲をもう一度取込む | 別曲として登録される（既知。重複検出は別Issue） |
+| 5 | 所要時間・ピークメモリ・各段の失敗有無を記録する | 結果を本書の表へ実測値として追記する（曲名・音源は書かない） |
+
 ## 触るファイル
 `core/src/audio_import.rs`、`core/src/lib.rs`（Job kind・`prepare_import`周辺）、`core/src/song_api.rs`・`song_library/`、`core/tests/job_api.rs`・`song_import.rs`、`python/src/open_karaoke_analysis/song.py`（入力契約は原則不変）、`gui/OpenKaraoke.Client/`・`gui/OpenKaraoke.Gui/`、`docs/song_import.md`・`current_status.md`。`core/src/lib.rs`/`ShellViewModel`は競合しやすい。
 
