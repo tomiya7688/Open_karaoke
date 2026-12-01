@@ -34,6 +34,7 @@ async def serve(root: Path, ready_file: Path, token: str, port: int = 0) -> None
                 {
                     "port": listener.getsockname()[1],
                     "pid": os.getpid(),
+                    "parent_pid": os.getppid(),
                     "instance_id": str(app.state.instance_id),
                     "protocol_version": PROTOCOL_VERSION,
                 },

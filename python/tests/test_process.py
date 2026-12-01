@@ -52,6 +52,7 @@ def test_real_process_startup_and_shutdown(tmp_path):
             time.sleep(0.01)
         handshake = json.loads(ready.read_text())
         assert handshake["pid"] == process.pid
+        assert handshake["parent_pid"] == os.getpid()
         with httpx.Client(
             base_url=f"http://127.0.0.1:{handshake['port']}",
             trust_env=False,

@@ -32,6 +32,9 @@ pub struct AnalysisConfig {
 struct Ready {
     port: u16,
     pid: u32,
+    /// 起動した解析プロセスの親PID。venvのランチャー経由の時だけ、ランチャー(=Coreが起動した子)と一致する。
+    #[serde(default)]
+    parent_pid: Option<u32>,
     instance_id: Uuid,
     protocol_version: u32,
 }
@@ -423,12 +426,13 @@ async fn wait_ready(
             if ready.port == 0 || ready.protocol_version != 1 {
                 return Err("analysis_handshake: invalid port or protocol version".to_owned());
             }
-            if Some(ready.pid) != child.id() {
+            // 本体のPIDか、Coreが起動した子(venvのランチャー)の直下の子であることだけを認める。
+            // 無関係なプロセスの応答は、どちらの条件も満たさないため拒否される。
+            let spawned = child.id();
+            if spawned.is_none() || (Some(ready.pid) != spawned && ready.parent_pid != spawned) {
                 return Err(format!(
-                    "analysis_handshake: ready PID {} is not the spawned child {:?}; \
-                     set OPEN_KARAOKE_PYTHON to the interpreter itself, not a launcher",
-                    ready.pid,
-                    child.id()
+                    "analysis_handshake: ready PID {} (parent {:?}) is not the spawned child {:?}",
+                    ready.pid, ready.parent_pid, spawned
                 ));
             }
             let session = Session {
@@ -455,6 +459,14 @@ async fn stop_child(running: &mut Running) {
         .await
         .is_err()
     {
+        // ランチャー経由の時は本体が別PIDで残るため、子孫ごと止める。
+        #[cfg(windows)]
+        if Some(running.session.ready.pid) != running.child.id() {
+            let _ = Command::new("taskkill")
+                .args(["/PID", &running.session.ready.pid.to_string(), "/T", "/F"])
+                .output()
+                .await;
+        }
         let _ = running.child.kill().await;
     }
     let _ = running.child.wait().await;
