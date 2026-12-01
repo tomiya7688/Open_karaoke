@@ -220,6 +220,11 @@ fn ensure_finite_samples(
             .map_err(|_| AudioImportError::InvalidProbe("WAV has no data chunk".to_owned()))?;
         let size = u64::from(u32::from_le_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]));
         if &chunk[0..4] == b"data" {
+            if size % 4 != 0 {
+                return Err(AudioImportError::InvalidProbe(
+                    "WAV data size is not a multiple of the sample width".to_owned(),
+                ));
+            }
             break size;
         }
         let skip = i64::try_from(size + (size & 1))
@@ -237,10 +242,12 @@ fn ensure_finite_samples(
         }
         let room = buffer.len() - filled;
         let want = usize::try_from(remaining.min(room as u64)).unwrap_or(room);
-        // ヘッダの長さより短いファイルは、読めた分だけで終える(長さはprobeが別に検証する)。
+        // ヘッダの長さより短い(切り詰められた)ファイルは不正として拒否する。
         let read = file.read(&mut buffer[filled..filled + want])?;
         if read == 0 {
-            break;
+            return Err(AudioImportError::InvalidProbe(
+                "WAV data is shorter than its header says".to_owned(),
+            ));
         }
         remaining -= read as u64;
         filled += read;
@@ -629,6 +636,12 @@ mod tests {
     #[test]
     #[allow(clippy::cast_possible_truncation)]
     fn finite_sample_check_accepts_finite_and_rejects_nan_and_infinity() {
+        /// {
+        ///   責務: [`wav`: 試験用に、奇数長のLISTチャンク付きのWAVバイト列を作る]
+        ///   処理: [1: LISTチャンクを詰め付きで書く, 2: `with_data`ならdataチャンクにサンプルを書く, 3: RIFFサイズを付ける]
+        ///   引数: [`samples`: f32サンプル, `with_data`: dataチャンクを含めるか]
+        ///   戻り値: [WAVのバイト列]
+        /// }
         fn wav(samples: &[f32], with_data: bool) -> Vec<u8> {
             let mut body = b"WAVE".to_vec();
             // 奇数長のチャンクは1バイト詰められる。
@@ -673,6 +686,17 @@ mod tests {
         ));
         assert_eq!(
             check(wav(&[], false), false).unwrap_err().code(),
+            "audio_invalid_probe"
+        );
+        // dataサイズが4の倍数でない・切り詰められたWAVは不正として拒否する。
+        let mut odd = wav(&[0.0, 0.0], true);
+        odd.truncate(odd.len() - 2);
+        assert_eq!(check(odd, false).unwrap_err().code(), "audio_invalid_probe");
+        let mut ragged = wav(&[0.0], true);
+        let size_at = ragged.len() - 8;
+        ragged[size_at..size_at + 4].copy_from_slice(&3_u32.to_le_bytes());
+        assert_eq!(
+            check(ragged, false).unwrap_err().code(),
             "audio_invalid_probe"
         );
         assert_eq!(
