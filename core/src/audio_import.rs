@@ -44,6 +44,9 @@ pub enum AudioImportError {
         error: io::Error,
     },
     Cancelled,
+    NonFiniteSamples {
+        byte_offset: u64,
+    },
 }
 
 impl AudioImportError {
@@ -64,6 +67,7 @@ impl AudioImportError {
             Self::TooLong { .. } => "audio_too_long",
             Self::ToolUnavailable { .. } => "audio_tool_unavailable",
             Self::Cancelled => "audio_import_cancelled",
+            Self::NonFiniteSamples { .. } => "audio_non_finite_samples",
         }
     }
 }
@@ -91,6 +95,10 @@ impl fmt::Display for AudioImportError {
                 )
             }
             Self::Cancelled => write!(formatter, "audio import was cancelled"),
+            Self::NonFiniteSamples { byte_offset } => write!(
+                formatter,
+                "normalized audio has a non-finite sample (NaN or infinity) at byte offset {byte_offset} of the sample data"
+            ),
         }
     }
 }
@@ -176,12 +184,87 @@ pub fn normalize_audio_cancellable(
         )));
     }
 
+    ensure_finite_samples(&temporary, cancelled)?;
+
     if output.exists() {
         fs::remove_file(output)?;
     }
     fs::rename(temporary, output)?;
 
     Ok(metadata)
+}
+
+/// {
+///   責務: [`ensure_finite_samples`: 正規化したWAV(32bit float)のサンプルにNaN・無限大が無いことを、ストリームで読んで確かめる]
+///   処理: [1: RIFFヘッダを確認する, 2: チャンクを順に読み`data`まで進む(他チャンクは読み飛ばす), 3: 64KiBずつ読んでf32が有限か調べる, 4: 読むたびに中断判定を見る]
+///   引数: [`path`: 正規化したWAV, `cancelled`: 中断判定]
+///   戻り値: [全て有限なら`Ok(())`、非有限は`NonFiniteSamples`、形式不正は`InvalidProbe`、中断は`Cancelled`]
+/// }
+fn ensure_finite_samples(
+    path: &Path,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(), AudioImportError> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = io::BufReader::new(fs::File::open(path)?);
+    let mut header = [0_u8; 12];
+    file.read_exact(&mut header)?;
+    if &header[0..4] != b"RIFF" || &header[8..12] != b"WAVE" {
+        return Err(AudioImportError::InvalidProbe(
+            "not a RIFF/WAVE file".to_owned(),
+        ));
+    }
+    // dataチャンクまで進む。チャンクは偶数境界へ詰められる。
+    let data_len = loop {
+        let mut chunk = [0_u8; 8];
+        file.read_exact(&mut chunk)
+            .map_err(|_| AudioImportError::InvalidProbe("WAV has no data chunk".to_owned()))?;
+        let size = u64::from(u32::from_le_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]));
+        if &chunk[0..4] == b"data" {
+            if size % 4 != 0 {
+                return Err(AudioImportError::InvalidProbe(
+                    "WAV data size is not a multiple of the sample width".to_owned(),
+                ));
+            }
+            break size;
+        }
+        let skip = i64::try_from(size + (size & 1))
+            .map_err(|_| AudioImportError::InvalidProbe("WAV chunk is too large".to_owned()))?;
+        file.seek(SeekFrom::Current(skip))?;
+    };
+    let mut remaining = data_len;
+    let mut offset = 0_u64;
+    let mut buffer = vec![0_u8; 64 * 1024];
+    // 読み取りが4バイト境界で切れても、次の読み取りへ端数を持ち越す。
+    let mut filled = 0_usize;
+    while remaining > 0 {
+        if cancelled() {
+            return Err(AudioImportError::Cancelled);
+        }
+        let room = buffer.len() - filled;
+        let want = usize::try_from(remaining.min(room as u64)).unwrap_or(room);
+        // ヘッダの長さより短い(切り詰められた)ファイルは不正として拒否する。
+        let read = file.read(&mut buffer[filled..filled + want])?;
+        if read == 0 {
+            return Err(AudioImportError::InvalidProbe(
+                "WAV data is shorter than its header says".to_owned(),
+            ));
+        }
+        remaining -= read as u64;
+        filled += read;
+        let (samples, _) = buffer[..filled].as_chunks::<4>();
+        for (index, sample) in samples.iter().enumerate() {
+            if !f32::from_le_bytes(*sample).is_finite() {
+                return Err(AudioImportError::NonFiniteSamples {
+                    byte_offset: offset + (index as u64) * 4,
+                });
+            }
+        }
+        let used = samples.len() * 4;
+        offset += used as u64;
+        buffer.copy_within(used..filled, 0);
+        filled -= used;
+    }
+    Ok(())
 }
 
 pub fn apply_metadata(
@@ -542,6 +625,84 @@ mod tests {
         .unwrap_err();
         assert_eq!(cancelled.code(), "audio_import_cancelled");
         assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    /// {
+    ///   責務: [`finite_sample_check_accepts_finite_and_rejects_nan_and_infinity`: 有限なWAVは通り、NaN・無限大は位置付きで拒否されることを検証する]
+    ///   処理: [1: LISTチャンク付きのWAVを作る, 2: 有限なら成功, 3: NaN・無限大・負の無限大で`audio_non_finite_samples`, 4: dataの無いWAVは`InvalidProbe`, 5: 中断で`Cancelled`]
+    ///   引数: []
+    ///   戻り値: []
+    /// }
+    #[test]
+    #[allow(clippy::cast_possible_truncation)]
+    fn finite_sample_check_accepts_finite_and_rejects_nan_and_infinity() {
+        /// {
+        ///   責務: [`wav`: 試験用に、奇数長のLISTチャンク付きのWAVバイト列を作る]
+        ///   処理: [1: LISTチャンクを詰め付きで書く, 2: `with_data`ならdataチャンクにサンプルを書く, 3: RIFFサイズを付ける]
+        ///   引数: [`samples`: f32サンプル, `with_data`: dataチャンクを含めるか]
+        ///   戻り値: [WAVのバイト列]
+        /// }
+        fn wav(samples: &[f32], with_data: bool) -> Vec<u8> {
+            let mut body = b"WAVE".to_vec();
+            // 奇数長のチャンクは1バイト詰められる。
+            body.extend_from_slice(b"LIST");
+            body.extend_from_slice(&3_u32.to_le_bytes());
+            body.extend_from_slice(&[1, 2, 3, 0]);
+            if with_data {
+                body.extend_from_slice(b"data");
+                body.extend_from_slice(&((samples.len() * 4) as u32).to_le_bytes());
+                for sample in samples {
+                    body.extend_from_slice(&sample.to_le_bytes());
+                }
+            }
+            let mut out = b"RIFF".to_vec();
+            out.extend_from_slice(&(body.len() as u32).to_le_bytes());
+            out.extend(body);
+            out
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.wav");
+        let check = |bytes: Vec<u8>, cancelled: bool| {
+            fs::write(&path, bytes).unwrap();
+            ensure_finite_samples(&path, &|| cancelled)
+        };
+        assert!(check(wav(&[0.0, -1.0, 0.5, f32::MAX], true), false).is_ok());
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let error = check(wav(&[0.0, 0.25, bad], true), false).unwrap_err();
+            assert_eq!(error.code(), "audio_non_finite_samples");
+            assert!(matches!(
+                error,
+                AudioImportError::NonFiniteSamples { byte_offset: 8 }
+            ));
+        }
+        // 読み取りの境界(64KiB)をまたいだ先の非有限値も、位置付きで見つかる。
+        let mut long = vec![0.5_f32; 20_000];
+        long[17_000] = f32::NAN;
+        assert!(matches!(
+            check(wav(&long, true), false).unwrap_err(),
+            AudioImportError::NonFiniteSamples {
+                byte_offset: 68_000
+            }
+        ));
+        assert_eq!(
+            check(wav(&[], false), false).unwrap_err().code(),
+            "audio_invalid_probe"
+        );
+        // dataサイズが4の倍数でない・切り詰められたWAVは不正として拒否する。
+        let mut odd = wav(&[0.0, 0.0], true);
+        odd.truncate(odd.len() - 2);
+        assert_eq!(check(odd, false).unwrap_err().code(), "audio_invalid_probe");
+        let mut ragged = wav(&[0.0], true);
+        let size_at = ragged.len() - 8;
+        ragged[size_at..size_at + 4].copy_from_slice(&3_u32.to_le_bytes());
+        assert_eq!(
+            check(ragged, false).unwrap_err().code(),
+            "audio_invalid_probe"
+        );
+        assert_eq!(
+            check(wav(&[0.0], true), true).unwrap_err().code(),
+            "audio_import_cancelled"
+        );
     }
 
     #[test]
