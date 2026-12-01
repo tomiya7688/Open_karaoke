@@ -451,6 +451,8 @@ async fn wait_ready(
 }
 
 async fn stop_child(running: &mut Running) {
+    // 待機後はidが失われるため、起動した子のPIDを先に控える。
+    let launched = running.child.id();
     let _ = running
         .session
         .request(Method::POST, "shutdown", None)
@@ -459,17 +461,17 @@ async fn stop_child(running: &mut Running) {
         .await
         .is_err()
     {
-        // ランチャー経由の時は本体が別PIDで残るため、子孫ごと止める。
-        #[cfg(windows)]
-        if Some(running.session.ready.pid) != running.child.id() {
-            let _ = Command::new("taskkill")
-                .args(["/PID", &running.session.ready.pid.to_string(), "/T", "/F"])
-                .output()
-                .await;
-        }
         let _ = running.child.kill().await;
     }
     let _ = running.child.wait().await;
+    // ランチャー経由の時は、ランチャーが先に終了していても本体が残り得るため、結果に関わらず本体を子孫ごと止める(既に無ければ無害)。
+    #[cfg(windows)]
+    if Some(running.session.ready.pid) != launched {
+        let _ = Command::new("taskkill")
+            .args(["/PID", &running.session.ready.pid.to_string(), "/T", "/F"])
+            .output()
+            .await;
+    }
     let _ = fs::remove_file(&running.ready_file).await;
 }
 
