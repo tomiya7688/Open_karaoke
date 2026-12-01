@@ -452,6 +452,7 @@ async fn wait_ready(
 
 async fn stop_child(running: &mut Running) {
     // 待機後はidが失われるため、起動した子のPIDを先に控える。
+    #[cfg(windows)]
     let launched = running.child.id();
     let _ = running
         .session
