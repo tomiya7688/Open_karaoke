@@ -1,6 +1,6 @@
 # #185 同じ元音源の重複取込の検出 設計
 
-> 状態: 設計のみ（実装は未着手）。最終確認日: 2026-12-02
+> 状態: 185.1（hash計算とJob/要約への記録）実装済み、185.2・185.3は未着手。最終確認日: 2026-12-02
 > 親: [#36残り設計](issue-36-source-import-flow.md)。関連: [Audio Import](../audio_import.md)、[SongStore import](../song_import.md)
 
 ## 目的
@@ -32,7 +32,7 @@ sequenceDiagram
 ## 実装スライス
 | # | 内容 | 検証 |
 |---|---|---|
-| 185.1 | `audio.import`が公開前の検査（NaN/Inf検査と同じ1回の読み取り）でSHA-256を計算し、`normalized.json`の`audio_sha256`と、Jobの`audio_sha256`（audio.importのみ・省略可）に載せる | 既知バイト列のhashが一致する／検査と同じ読み取りで1回だけ読む |
+| 185.1 **実装済み** | `audio.import`が公開前の検査（NaN/Inf検査と同じ1回の読み取り。ファイル全体を対象）でSHA-256を計算し、`normalized.json`の`audio_sha256`と、Jobの`audio_sha256`（audio.importのみ・省略可）に載せる | 既知バイト列のhashが一致する／検査と同じ読み取りで1回だけ読む |
 | 185.2 | 曲一覧を`source_audio_sha256`で絞れるようにする（receiptの`audio/original_48k.wav`のhashと照合。receiptの無い古い曲は対象外） | 一致/不一致/receiptなし |
 | 185.3 | `SongIngestFlow`が正規化後に照合し、一致があれば`SongIngestOutcome`に「重複あり」を返して止まる。GUIは確認後に続行する | 一致で止まり、続行で解析へ進む／取消 |
 
