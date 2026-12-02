@@ -106,6 +106,38 @@ fn check_source_size(bytes: u64) -> Result<(), ApiError> {
 
 impl AudioImportConfig {
     /// {
+    ///   責務: [`AudioImportConfig::spawn_import_sweeper`: 取り込み成果物の掃除を、起動直後から`interval`ごとに裏で繰り返す]
+    ///   処理: [1: `interval`ごとに待つ(初回は即時), 2: ブロッキングスレッドで`sweep_stale_imports(max_age)`を実行する, 3: 削除があれば件数を、掃除の異常終了は警告を標準エラーへ出す, 4: 掃除が長引いても追い付き実行で連続させない]
+    ///   引数: [`interval`: 掃除の間隔, `max_age`: 残す期間]
+    ///   戻り値: [掃除タスクのハンドル(`abort`で止められる。Coreは終了まで走らせる)]
+    ///   副作用: [`imports`配下の古いディレクトリを定期的に削除する]
+    /// }
+    #[must_use]
+    pub fn spawn_import_sweeper(
+        &self,
+        interval: std::time::Duration,
+        max_age: std::time::Duration,
+    ) -> tokio::task::JoinHandle<()> {
+        let config = self.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(interval);
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tick.tick().await;
+                let target = config.clone();
+                match tokio::task::spawn_blocking(move || target.sweep_stale_imports(max_age)).await
+                {
+                    Ok(0) => {}
+                    Ok(swept) => {
+                        eprintln!("audio import: removed {swept} stale import directories");
+                    }
+                    Err(error) => eprintln!("warning: audio import sweep task failed: {error}"),
+                }
+            }
+        })
+    }
+
+    /// {
     ///   責務: [`AudioImportConfig::sweep_stale_imports`: 古い取り込み成果物と中断で残った作業領域を起動時に掃除する]
     ///   処理: [1: `imports`直下の子を列挙する, 2: `imports`自体がリンクなら中止し、子のリンクと正規形でない名前を飛ばす, 3: 最終更新が`max_age`より古い`<uuid>`と`.staging-<uuid>`を削除する, 4: 列挙・削除の失敗は警告に出して続行する]
     ///   引数: [`max_age`: 残す期間]
