@@ -396,3 +396,41 @@ fn stale_import_sweep_removes_only_import_directories() {
     assert!(!published.exists() && !staging.exists());
     assert!(unrelated.exists() && file.exists() && upper.exists());
 }
+
+/// {
+///   責務: [`periodic_sweeper_removes_stale_imports_while_running`: 起動後に古くなった成果物も、定期掃除が稼働中に消すことを検証する]
+///   処理: [1: 期間0・短い間隔で掃除タスクを起動する, 2: 起動後にuuid名のディレクトリと無関係な名前を作る, 3: 最長5秒、uuid名だけが消えるのを待つ, 4: タスクを止める]
+///   引数: [[]]
+///   戻り値: [[]]
+/// }
+#[tokio::test]
+async fn periodic_sweeper_removes_stale_imports_while_running() {
+    let root = tempfile::tempdir().unwrap();
+    let imports = root.path().join("artifacts").join("imports");
+    std::fs::create_dir_all(&imports).unwrap();
+    let config = AudioImportConfig::with_normalizer(
+        root.path().join("artifacts"),
+        Arc::new(|_, _, _| Ok(metadata(1))),
+    );
+    let handle = config.spawn_import_sweeper(
+        std::time::Duration::from_millis(30),
+        std::time::Duration::ZERO,
+    );
+    // 起動後に作った成果物も、次の周期で消える。
+    let stale = imports.join(uuid::Uuid::new_v4().to_string());
+    let unrelated = imports.join("keep-me");
+    std::fs::create_dir_all(&stale).unwrap();
+    std::fs::create_dir_all(&unrelated).unwrap();
+    for _ in 0..100 {
+        if !stale.exists() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    handle.abort();
+    assert!(
+        !stale.exists(),
+        "a stale import survived the periodic sweep"
+    );
+    assert!(unrelated.exists());
+}

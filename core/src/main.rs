@@ -95,14 +95,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         media_tools.ffprobe.clone(),
     );
     // 取消・失敗で残った正規化成果物は7日で掃除する(取込済みの曲はコピー済みで影響しない)。
-    // 起動(ready通知)を遅らせないよう、掃除はブロッキングスレッドで裏に回す。
-    let sweeper = audio.clone();
-    tokio::task::spawn_blocking(move || {
-        let swept = sweeper.sweep_stale_imports(Duration::from_hours(7 * 24));
-        if swept > 0 {
-            eprintln!("audio import: removed {swept} stale import directories");
-        }
-    });
+    // 起動(ready通知)を遅らせないよう裏で行い、長時間起動でも残らないよう1時間ごとに繰り返す。
+    // 掃除タスクはCoreの終了まで走らせる(ハンドルは保持しない)。
+    drop(audio.spawn_import_sweeper(IMPORT_SWEEP_INTERVAL, IMPORT_RETENTION));
     let state = AppState::with_analysis(service.client())
         .with_core_instance_id(instance_id)
         .with_song_library(library)
@@ -129,6 +124,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 /// { 処理: 同梱配置（manifestあり）の場合だけ同梱FFmpegを検査し、失敗はstderrへ警告する。
 ///   開発環境（manifestなし）では何もしない。起動は止めない（取り込み時に再検査される）。 }
+/// 取り込み成果物を残す期間。公開済みの成果物もこの期間で消えるため、クライアントは超える参照を持てない。
+const IMPORT_RETENTION: Duration = Duration::from_hours(7 * 24);
+/// 取り込み成果物の掃除間隔(初回は起動直後)。
+const IMPORT_SWEEP_INTERVAL: Duration = Duration::from_hours(1);
+
 fn report_bundled_ffmpeg(layout: &RuntimeLayout) {
     let path = layout.manifest_path();
     if !path.is_file() {
