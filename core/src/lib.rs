@@ -218,6 +218,9 @@ pub struct Job {
     /// Library identity is separate from worker-relative artifact paths.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub imported_song: Option<song_library::ImportedSong>,
+    /// `audio.import`が公開した正規化WAV全体のSHA-256(小文字16進)。重複取込の検出に使う。他の種別では省略する。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_sha256: Option<String>,
     /// Adapter that actually ran (worker-validated); absent for non-analysis jobs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_id: Option<String>,
@@ -614,6 +617,7 @@ async fn create_job(
         error: None,
         artifacts: Vec::new(),
         imported_song: None,
+        audio_sha256: None,
         model_id: None,
         model_source: None,
         selected_model_id: None,
@@ -1094,6 +1098,7 @@ mod tests {
             error: None,
             artifacts: Vec::new(),
             imported_song: None,
+            audio_sha256: None,
             model_id: None,
             model_source: None,
             selected_model_id: None,

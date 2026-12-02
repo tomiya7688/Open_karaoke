@@ -281,11 +281,12 @@ pub(crate) async fn run(state: &AppState, id: Uuid, work: AudioWork) {
         })
         .await;
     match tokio::task::spawn_blocking(move || work.execute(id)).await {
-        Ok(Ok(artifacts)) => {
+        Ok(Ok((artifacts, audio_sha256))) => {
             state
                 .update(id, |job| {
                     job.progress = 1.0;
                     job.artifacts = artifacts;
+                    job.audio_sha256 = audio_sha256;
                 })
                 .await;
             state.finish(id, JobStatus::Completed, None).await;
@@ -307,9 +308,9 @@ impl AudioWork {
     ///   責務: [`AudioWork::execute`: 非公開のstagingへ正規化してからJobディレクトリを1回のrenameで公開する。失敗・中断時はstagingを消し、部分入力を公開しない]
     ///   処理: [1: importsディレクトリを作る, 2: `.staging-{id}`で`publish`を実行する, 3: 失敗ならstagingを削除する]
     ///   引数: [`self`: 作業(消費する), `id`: Job ID]
-    ///   戻り値: [公開した成果物の相対パス一覧、失敗は`AudioImportError`]
+    ///   戻り値: [公開した成果物の相対パス一覧と正規化WAVのSHA-256、失敗は`AudioImportError`]
     /// }
-    fn execute(self, id: Uuid) -> Result<Vec<String>, AudioImportError> {
+    fn execute(self, id: Uuid) -> Result<(Vec<String>, Option<String>), AudioImportError> {
         let imports = self.config.artifact_root.join(IMPORTS_DIR);
         fs::create_dir_all(&imports)?;
         let staging = imports.join(format!(".staging-{id}"));
@@ -332,14 +333,14 @@ impl AudioWork {
     ///   責務: [`AudioWork::publish`: staging内で正規化し、要約JSONを書いて確定し、Jobディレクトリへrenameする]
     ///   処理: [1: stagingを作る, 2: 中断判定付きで正規化する, 3: 長さ0なら`InvalidProbe`, 4: `normalized.json`を書く, 5: `finalize`で中断を締め切る, 6: renameして成果物パスを返す]
     ///   引数: [`imports`: importsルート, `staging`: 作業用ディレクトリ, `id`: Job ID]
-    ///   戻り値: [音声とサマリの成果物パス、失敗・中断は`AudioImportError`]
+    ///   戻り値: [音声とサマリの成果物パスと正規化WAVのSHA-256、失敗・中断は`AudioImportError`]
     /// }
     fn publish(
         &self,
         imports: &Path,
         staging: &Path,
         id: Uuid,
-    ) -> Result<Vec<String>, AudioImportError> {
+    ) -> Result<(Vec<String>, Option<String>), AudioImportError> {
         fs::create_dir(staging)?;
         let cancelled = || self.control.checkpoint().is_err();
         let metadata =
@@ -354,6 +355,7 @@ impl AudioWork {
             "sample_rate": metadata.sample_rate,
             "channels": metadata.channels,
             "duration_samples": metadata.duration_samples,
+            "audio_sha256": metadata.audio_sha256,
             "audio_artifact": format!("{IMPORTS_DIR}/{id}/{AUDIO_FILE}"),
         });
         fs::write(staging.join(SUMMARY_FILE), format!("{summary:#}\n"))?;
@@ -369,10 +371,13 @@ impl AudioWork {
             )));
         }
         fs::rename(staging, published)?;
-        Ok(vec![
-            format!("{IMPORTS_DIR}/{id}/{AUDIO_FILE}"),
-            format!("{IMPORTS_DIR}/{id}/{SUMMARY_FILE}"),
-        ])
+        Ok((
+            vec![
+                format!("{IMPORTS_DIR}/{id}/{AUDIO_FILE}"),
+                format!("{IMPORTS_DIR}/{id}/{SUMMARY_FILE}"),
+            ],
+            metadata.audio_sha256,
+        ))
     }
 }
 

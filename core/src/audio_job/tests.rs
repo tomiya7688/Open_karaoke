@@ -155,6 +155,7 @@ fn metadata(duration_samples: u64) -> NormalizedAudioMetadata {
         sample_rate: 48_000,
         channels: 2,
         duration_samples,
+        audio_sha256: Some("ab".repeat(32)),
     }
 }
 
@@ -194,6 +195,9 @@ async fn normalized_input_is_published_as_analysis_ready_artifacts() {
     assert_eq!(summary["duration_samples"], 9600);
     assert_eq!(summary["sample_rate"], 48_000);
     assert_eq!(summary["audio_artifact"], audio);
+    // 正規化WAVのSHA-256は、要約と完了したJobの両方に同じ値で載る(重複取込の検出に使う)。
+    assert_eq!(summary["audio_sha256"], "ab".repeat(32));
+    assert_eq!(done.audio_sha256.as_deref(), Some("ab".repeat(32).as_str()));
     assert_eq!(test.import_entries(), [job.id.to_string()]);
 }
 

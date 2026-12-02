@@ -9,6 +9,7 @@ use std::{
 };
 
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 use crate::song_data::{INTERNAL_SAMPLE_RATE, SongManifest};
 
@@ -19,6 +20,8 @@ pub struct NormalizedAudioMetadata {
     pub sample_rate: u32,
     pub channels: u32,
     pub duration_samples: u64,
+    /// 正規化WAVファイル全体のSHA-256(小文字16進)。ffprobeの結果からは決まらず、公開前の読み取りで埋める。
+    pub audio_sha256: Option<String>,
 }
 
 /// 取り込みを受け付ける最大の長さ(48 kHzのsample数)。`analysis.song`の上限(30分)と同じ。
@@ -184,7 +187,8 @@ pub fn normalize_audio_cancellable(
         )));
     }
 
-    ensure_finite_samples(&temporary, cancelled)?;
+    let mut metadata = metadata;
+    metadata.audio_sha256 = Some(scan_normalized_wav(&temporary, cancelled)?);
 
     if output.exists() {
         fs::remove_file(output)?;
@@ -195,17 +199,43 @@ pub fn normalize_audio_cancellable(
 }
 
 /// {
-///   責務: [`ensure_finite_samples`: 正規化したWAV(32bit float)のサンプルにNaN・無限大が無いことを、ストリームで読んで確かめる]
-///   処理: [1: RIFFヘッダを確認する, 2: チャンクを順に読み`data`まで進む(他チャンクは読み飛ばす), 3: 64KiBずつ読んでf32が有限か調べる, 4: 読むたびに中断判定を見る]
-///   引数: [`path`: 正規化したWAV, `cancelled`: 中断判定]
-///   戻り値: [全て有限なら`Ok(())`、非有限は`NonFiniteSamples`、形式不正は`InvalidProbe`、中断は`Cancelled`]
+///   責務: [`HashingReader`: 読んだバイトを全てSHA-256へ流しながら中継する(ファイル全体のhashを1回の読み取りで得るため)]
+///   フィールド: [inner: 読み取り元, hasher: 読んだバイトのSHA-256]
 /// }
-fn ensure_finite_samples(
+struct HashingReader<R> {
+    inner: R,
+    hasher: Sha256,
+}
+
+impl<R: io::Read> io::Read for HashingReader<R> {
+    /// {
+    ///   責務: [`HashingReader::read`: 読み取り元から読み、読めたバイトをhashへ加える]
+    ///   処理: [1: 読み取り元から読む, 2: 読めた範囲をhashへ加える]
+    ///   引数: [`buffer`: 読み込み先]
+    ///   戻り値: [読めたバイト数]
+    /// }
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let read = self.inner.read(buffer)?;
+        self.hasher.update(&buffer[..read]);
+        Ok(read)
+    }
+}
+
+/// {
+///   責務: [`scan_normalized_wav`: 正規化したWAV(32bit float)をストリームで1回だけ読み、サンプルにNaN・無限大が無いことを確かめ、ファイル全体のSHA-256を返す]
+///   処理: [1: RIFFヘッダを確認する, 2: チャンクを順に読み`data`まで進む(他チャンクも読み捨ててhashへ含める), 3: 64KiBずつ読んでf32が有限か調べる, 4: 末尾の残りも読んでhashへ含める, 5: 読むたびに中断判定を見る]
+///   引数: [`path`: 正規化したWAV, `cancelled`: 中断判定]
+///   戻り値: [全て有限ならファイル全体のSHA-256(小文字16進)、非有限は`NonFiniteSamples`、形式不正は`InvalidProbe`、中断は`Cancelled`]
+/// }
+fn scan_normalized_wav(
     path: &Path,
     cancelled: &dyn Fn() -> bool,
-) -> Result<(), AudioImportError> {
-    use std::io::{Read, Seek, SeekFrom};
-    let mut file = io::BufReader::new(fs::File::open(path)?);
+) -> Result<String, AudioImportError> {
+    use std::io::Read;
+    let mut file = HashingReader {
+        inner: io::BufReader::new(fs::File::open(path)?),
+        hasher: Sha256::new(),
+    };
     let mut header = [0_u8; 12];
     file.read_exact(&mut header)?;
     if &header[0..4] != b"RIFF" || &header[8..12] != b"WAVE" {
@@ -227,9 +257,14 @@ fn ensure_finite_samples(
             }
             break size;
         }
-        let skip = i64::try_from(size + (size & 1))
-            .map_err(|_| AudioImportError::InvalidProbe("WAV chunk is too large".to_owned()))?;
-        file.seek(SeekFrom::Current(skip))?;
+        // 読み飛ばすチャンクもhashへ含めるため、seekせず読み捨てる。
+        let skip = size + (size & 1);
+        let copied = io::copy(&mut (&mut file).take(skip), &mut io::sink())?;
+        if copied != skip {
+            return Err(AudioImportError::InvalidProbe(
+                "WAV chunk is shorter than its header says".to_owned(),
+            ));
+        }
     };
     let mut remaining = data_len;
     let mut offset = 0_u64;
@@ -264,7 +299,16 @@ fn ensure_finite_samples(
         buffer.copy_within(used..filled, 0);
         filled -= used;
     }
-    Ok(())
+    // dataより後ろのバイトもファイルの一部なので、hashへ含める。
+    loop {
+        if cancelled() {
+            return Err(AudioImportError::Cancelled);
+        }
+        if file.read(&mut buffer)? == 0 {
+            break;
+        }
+    }
+    Ok(format!("{:x}", file.hasher.finalize()))
 }
 
 pub fn apply_metadata(
@@ -433,6 +477,7 @@ pub fn parse_probe_json(bytes: &[u8]) -> Result<NormalizedAudioMetadata, AudioIm
         sample_rate,
         channels,
         duration_samples,
+        audio_sha256: None,
     })
 }
 
@@ -664,9 +709,13 @@ mod tests {
         let path = dir.path().join("a.wav");
         let check = |bytes: Vec<u8>, cancelled: bool| {
             fs::write(&path, bytes).unwrap();
-            ensure_finite_samples(&path, &|| cancelled)
+            scan_normalized_wav(&path, &|| cancelled)
         };
-        assert!(check(wav(&[0.0, -1.0, 0.5, f32::MAX], true), false).is_ok());
+        // 有限なら、ファイル全体(LISTと末尾の余りを含む)のSHA-256が返る。
+        let mut good = wav(&[0.0, -1.0, 0.5, f32::MAX], true);
+        good.extend_from_slice(b"tail");
+        let expected = format!("{:x}", Sha256::digest(&good));
+        assert_eq!(check(good, false).unwrap(), expected);
         for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
             let error = check(wav(&[0.0, 0.25, bad], true), false).unwrap_err();
             assert_eq!(error.code(), "audio_non_finite_samples");
@@ -743,6 +792,7 @@ mod tests {
                 sample_rate: 48_000,
                 channels: 2,
                 duration_samples: 96_001,
+                audio_sha256: None,
             }
         );
     }
@@ -780,6 +830,7 @@ mod tests {
             sample_rate: 48_000,
             channels: 2,
             duration_samples: 123_456,
+            audio_sha256: None,
         };
 
         apply_metadata(&mut manifest, "audio/original_48k.wav", &metadata);
