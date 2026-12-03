@@ -66,13 +66,13 @@ Issueのopen/closedと実装コードの存在が一致しないケースは
 
 | 単位 | 優先度 | 依存 | 完了条件・対象 |
 |---|---|---|---|
-| #42.1 非公開dataset manifest | P1 | #42の権利・分割方針 | [manifest契約](dataset_evaluation.md)とローカル検査CLIでhash・provenance参照・development/holdout漏洩を検査する |
+| #42.1 非公開dataset manifest | P1 | #42の分割方針 | [manifest契約](dataset_evaluation.md)とローカル検査CLIでhash・provenance参照・development/holdout漏洩を検査する |
 | #42.2 注釈の共通ヘッダー | P1 | #42.1 | 注釈をsample ID・音源hash・48 kHz時刻軸へ結び付け、版・長さ・種別を検査する |
 | #42.3 歌詞参照区間 | P1 | #42.2 | 歌詞注釈のID・文字列・48 kHz区間境界・開始時刻順を検査し、空参照を許容する |
 | #42.4 歌詞集計レポート | P1 | #42.3、既存CER/WER evaluator | development/holdoutを混ぜず、モデル版と入力hash付きの集計指標を本文・IDなしで出力する |
 | #42.5 評価データの層別 | P1 | #42.1〜#42.4 | 日本語・合成歌唱・音質劣化・長音・レガート・反復の分類をmanifestで検査し、件数を示す |
 
-#42.1〜#42.5は実データの権利確認・収集・注釈品質、歌詞以外の指標、および#18の継続評価を完了扱いにしない。
+#42.1〜#42.5は実データの収集・注釈品質、歌詞以外の指標、および#18の継続評価を完了扱いにしない。
 
 ### #18の実装単位（P0は空けておく）
 

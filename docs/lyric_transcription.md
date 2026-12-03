@@ -112,7 +112,7 @@ OPEN_KARAOKE_REAL_LYRICS=1 OPEN_KARAOKE_LYRIC_MODEL=large-v3 python -m pytest py
 ```
 
 Track large-v3, large-v3-turbo, tiny, CUDA and real-singing validation separately in the PR. Do not
-infer one model/device's success from another. A small rights-cleared Japanese singing regression
+infer one model/device's success from another. A small private (never distributed) Japanese singing regression
 set and measured CER/WER thresholds remain an open validation item for Issue #7. Use original or
 licensed recordings with reference transcripts; record provenance, recording hashes and model
 identity with each metric run. Never reinterpret the tone or scripted fixtures as singer accuracy.

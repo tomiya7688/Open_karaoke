@@ -23,7 +23,7 @@
 | 108.3（実装済） | `plan_repairs`: 再解析可能な診断だけを段ごとに区間化・併合・文脈付与し、予算（試行回数・区間数・区間長）超過は理由付きで見送る。起点段の下流閉包を無効化対象にし、計画を指紋付きJSONにする。integrity違反は見送る。CPU/VRAM/時間の上限とキャンセルは108.4の実行時に扱う |
 | 108.4（実装済） | `execute_plan`: 計画の区間を注入された`run_window`へ委譲し、上限（試行回数）内で未解決区間だけ再実行。区間の失敗・区間外の結果は元flagを保持して他区間を止めない。キャンセルは各区間の前に確認し部分結果を返さない。`local↔song`のsample写像`WindowMap`は範囲外を拒否。`finalize_report`が`kind=repair`・親hash付きで新レポートを組む。実Adapterによる音声切出し・再解析と、Job/artifact公開への接続は未実装 |
 | 108.5（Core転送のみ実装済） | `SongLibrary::read_quality_report` と `GET /songs/{id}/quality-report`（認証・版・no-store共通）。無い・未対応版・壊れ・巨大は fail closed（404/422/413）。GUI（`blocked`は「再生は推奨されません」と示すだけで再生は止めない。再生の拒否はCore側の後続。`gui/OpenKaraoke.Client/QualityReportView.cs`、`ICoreApi.GetQualityReportAsync`、`ShellViewModel.Quality`、`MainWindow.axaml`）は再生可否と警告（一意コード→日本語文言、時間範囲、根拠=診断/校正済み/必須）を表示する。404=レポート無しは非表示、未知版・未知playability・不正形は「読めない（再生可否は不明）」と示し、未知コードや不正な行も捨てずに表示する。レポート取得に失敗しても曲の表示は止めない。repair availabilityの表示は実Adapterが無いため未実装。テスト: `gui/OpenKaraoke.Client.Tests/QualityReportTests.cs`、`SongTests.QualityInViewModel`（実GUIの目視・画面キャプチャは未実施） |
-| 108.6 | #42権利処理済みセットでの校正・ベースライン比較（`calibrated` を使う唯一の経路） |
+| 108.6 | #42非公開セットでの校正・ベースライン比較（`calibrated` を使う唯一の経路） |
 
 ## 設計
 - 場所: `python/src/open_karaoke_analysis/quality_report.py`（型・検証・直列化・組立の純関数。I/O・時計・乱数なし）。
