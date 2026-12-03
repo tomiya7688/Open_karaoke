@@ -68,7 +68,7 @@ const MAX_SSE_CONNECTIONS: usize = 32;
 const DEFAULT_DEFER_MAX_WAIT: Duration = Duration::from_mins(30);
 /// 再生状態を確認し直す間隔。
 const DEFER_POLL_INTERVAL: Duration = Duration::from_millis(50);
-/// 解析ワーカーへの状態確認が一時的に失敗しても、ジョブを失敗にしない連続猶予時間。
+/// 解析ワーカーへの状態確認が一時的に失敗しても、ジョブを失敗にしない連続猶予時間（目安。最後の確認1回分、最大でHTTPタイムアウトの3秒ほど超えうる）。
 const ANALYSIS_POLL_GRACE: Duration = Duration::from_secs(30);
 /// 状態確認が一時的に失敗した後、次の確認までに置く間隔。
 const ANALYSIS_POLL_RETRY_INTERVAL: Duration = Duration::from_millis(250);
