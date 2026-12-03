@@ -55,4 +55,15 @@ sequenceDiagram
 - 既存の曲（receiptに無い・検証に失敗する曲）は重複判定の対象外とし、判定できないことを理由に取込を止めない。
 
 ## 未決事項
-- 実FFmpegの出力が本当に決定的か（同じ入力で同じhashになるか）は36.5で確認する（Unverified）。
+- 実FFmpegの出力の決定性は、合成音声での限定的な実測だけ済み（下記）。実曲・LGPL版FFmpeg・Core経由は36.5で確認する（Unverified）。
+
+## 実測: FFmpegの正規化出力の決定性（2026-12-03、限定条件）
+`ffmpeg_arguments`と同じ引数（`-ar 48000 -ac 2 -c:a pcm_f32le -map_metadata -1 -fflags +bitexact -flags:a +bitexact`）をFFmpeg 8.0（gyan.dev full build）で直接実行し、出力WAVのSHA-256を比べた。入力は同一の5秒・2ch・44.1 kHzの合成サイン波（440/660 Hz）。
+| 入力 | 結果 |
+|---|---|
+| 同じmp3を2回 | 同じhash |
+| 同じmp3を別のパスへ複製 | 同じhash（パスに依存しない） |
+| 同じ音源のFLAC | **別のhash**（符号化が違うため。非目標どおり同一視しない） |
+
+- 条件の限界: 合成波1種のみ・1台・GPL版のfull build（Coreの配布方針検査は通らないためCore経由ではない）。実曲、他の入力形式・長さ、LGPL版では未確認。
+- 意味: 同じファイルの取り直しは重複と判定できる見込みが得られた。別形式の同一曲を同一視しない設計と整合する。
