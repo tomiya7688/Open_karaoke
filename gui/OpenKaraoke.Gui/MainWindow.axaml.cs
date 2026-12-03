@@ -36,6 +36,20 @@ public sealed partial class MainWindow : Window
     ///   戻り値: [[]]
     /// }
     private void CancelImportClick(object? sender, RoutedEventArgs args) => _model.Import.Cancel();
+    /// {
+    ///   責務: [ContinueDuplicateClick: 重複の確認で「続行する」を選ぶ]
+    ///   処理: [続行の返答を取込へ伝える]
+    ///   引数: [[`sender`: 送信元, `args`: イベント引数]]
+    ///   戻り値: [[]]
+    /// }
+    private void ContinueDuplicateClick(object? sender, RoutedEventArgs args) => _model.Import.ResolveDuplicate(true);
+    /// {
+    ///   責務: [StopDuplicateClick: 重複の確認で「中止する」を選ぶ]
+    ///   処理: [中止の返答を取込へ伝える]
+    ///   引数: [[`sender`: 送信元, `args`: イベント引数]]
+    ///   戻り値: [[]]
+    /// }
+    private void StopDuplicateClick(object? sender, RoutedEventArgs args) => _model.Import.ResolveDuplicate(false);
 
     /// {
     ///   責務: [BrowseSourceClick: 音源ファイルの選択ダイアログを開き、選んだローカルパスを入力欄へ入れる]
