@@ -450,3 +450,88 @@ fn real_python_pipeline_export_is_registered_with_audio_and_reloaded() {
             .reused
     );
 }
+
+#[allow(clippy::doc_markdown, clippy::doc_link_with_quotes)]
+/// {
+///   責務: [取込済みの曲の元音声(`audio/original_48k.wav`)をSHA-256で小文字16進にする]
+///   処理: [曲ディレクトリの元音声を読む, SHA-256を16進化]
+///   引数: [songs: 曲ライブラリのルート, id: 曲ID]
+///   戻り値: [64桁の小文字16進]
+/// }
+fn original_audio_sha256(songs: &std::path::Path, id: Uuid) -> String {
+    let bytes = fs::read(songs.join(id.to_string()).join("audio/original_48k.wav")).unwrap();
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+#[test]
+fn source_audio_filter_matches_only_songs_with_the_same_original_audio() {
+    let test = Harness::new();
+    test.import().unwrap();
+    let hash = original_audio_sha256(&test.songs, test.id());
+    let page = test.library.list_by_source_audio(None, 10, &hash).unwrap();
+    assert_eq!(page.songs.len(), 1);
+    assert_eq!(page.songs[0].song_id, test.id());
+    assert!(page.next_after.is_none());
+    // 一致しないhashは0件で、エラーにならない
+    let other = "0".repeat(64);
+    let none = test.library.list_by_source_audio(None, 10, &other).unwrap();
+    assert!(none.songs.is_empty());
+    // after以降だけを見る
+    let after = test
+        .library
+        .list_by_source_audio(Some(test.id()), 10, &hash)
+        .unwrap();
+    assert!(after.songs.is_empty());
+}
+
+#[test]
+fn source_audio_filter_rejects_malformed_hash_and_limit() {
+    let test = Harness::new();
+    for bad in ["", "abc", &"A".repeat(64), &"g".repeat(64), &"a".repeat(65)] {
+        assert!(matches!(
+            test.library.list_by_source_audio(None, 10, bad),
+            Err(ImportError::Invalid(_))
+        ));
+    }
+    assert!(
+        test.library
+            .list_by_source_audio(None, 0, &"a".repeat(64))
+            .is_err()
+    );
+}
+
+#[test]
+fn source_audio_filter_skips_songs_without_a_valid_receipt_and_paginates() {
+    let test = Harness::new();
+    test.import().unwrap();
+    let (second, _) = fixture::build(&test.artifacts);
+    let second: Job = serde_json::from_value(second).unwrap();
+    let second = test
+        .library
+        .import(&second, &ImportControl::default(), |_, _| {})
+        .unwrap();
+    let hash_a = original_audio_sha256(&test.songs, test.id());
+    let hash_b = original_audio_sha256(&test.songs, second.song_id);
+    // fixtureの音声は決定的なので、2曲の元音声は同一
+    assert_eq!(hash_a, hash_b);
+    let first = test.library.list_by_source_audio(None, 1, &hash_a).unwrap();
+    assert_eq!(first.songs.len(), 1);
+    let next = test
+        .library
+        .list_by_source_audio(first.next_after, 1, &hash_a)
+        .unwrap();
+    assert_eq!(next.songs.len(), 1);
+    assert!(next.next_after.is_none());
+    // receiptを消した曲は判定できないので対象外になり、エラーにもならない
+    fs::remove_file(
+        test.songs
+            .join(second.song_id.to_string())
+            .join("import-receipt.json"),
+    )
+    .unwrap();
+    let page = test
+        .library
+        .list_by_source_audio(None, 10, &hash_b)
+        .unwrap();
+    assert!(page.songs.iter().all(|song| song.song_id != second.song_id));
+}

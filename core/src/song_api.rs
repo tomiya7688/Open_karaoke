@@ -140,6 +140,7 @@ pub(crate) async fn run(state: &AppState, id: Uuid, work: ImportWork) {
 struct ListQuery {
     after: Option<Uuid>,
     limit: Option<usize>,
+    source_audio_sha256: Option<String>,
 }
 
 async fn list(
@@ -154,10 +155,24 @@ async fn list(
             "limit must be 1..100".to_owned(),
         ));
     }
+    if let Some(sha256) = &query.source_audio_sha256
+        && (sha256.len() != 64
+            || !sha256
+                .bytes()
+                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+    {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "source_audio_sha256 must be 64 lowercase hex".to_owned(),
+        ));
+    }
     let permit = permit(&library)?;
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        library.list(query.after, limit)
+        match query.source_audio_sha256 {
+            Some(sha256) => library.list_by_source_audio(query.after, limit, &sha256),
+            None => library.list(query.after, limit),
+        }
     })
     .await
     .map_err(|_| worker_error())?
