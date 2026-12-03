@@ -19,6 +19,9 @@ use tokio::{
 };
 use uuid::Uuid;
 
+/// 応答遅れなど一時的に起きうる通信失敗を示すエラー文頭。状態確認の再試行判定に使う。
+pub(crate) const TRANSIENT_UNAVAILABLE_PREFIX: &str = "analysis_unavailable: transient:";
+
 #[derive(Clone)]
 pub struct AnalysisConfig {
     pub python: PathBuf,
@@ -108,10 +111,15 @@ impl Session {
         if let Some(body) = body {
             request = request.json(&body);
         }
-        let response = request
-            .send()
-            .await
-            .map_err(|e| format!("analysis_unavailable: {e}"))?;
+        let response = request.send().await.map_err(|e| {
+            // 接続拒否は相手プロセスが落ちている合図なので、一時的な失敗として扱わない。
+            // タイムアウトやリセットなどは、重い処理中の応答遅れとして再試行できる。
+            if e.is_connect() {
+                format!("analysis_unavailable: {e}")
+            } else {
+                format!("{TRANSIENT_UNAVAILABLE_PREFIX} {e}")
+            }
+        })?;
         let status = response.status();
         let value: Value = response
             .json()
