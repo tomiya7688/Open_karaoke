@@ -960,11 +960,11 @@ async fn run_analysis(
 
 /// {
 ///   責務: ["解析ワーカーへの状態確認で起きた一時的な失敗（タイムアウト・接続エラー）を、猶予時間まで再試行して吸収する"]
-///   処理: ["fetch を実行する", "成功したら値を返す", "analysis_unavailable で始まるエラーだけ、連続の猶予時間内なら待って再試行する", "それ以外のエラーと猶予超過は、そのエラーを返す"]
+///   処理: ["fetch を実行する", "成功したら値を返す", "一時的な通信失敗（TRANSIENT_UNAVAILABLE_PREFIX で始まるエラー）だけ、連続の猶予時間内なら待って再試行する", "それ以外のエラーと猶予超過は、そのエラーを返す"]
 ///   引数: ["grace: 失敗が続いても許す連続時間", "interval: 再試行までの待ち時間", "fetch: 状態確認を1回行う非同期関数"]
 ///   戻り値: ["Ok: 状態確認の結果", "Err: 一時的でないエラー、または猶予を超えて続いた最後のエラー"]
 ///   副作用: ["interval ごとに待つ"]
-///   エラー: ["analysis_unavailable 以外（analysis_protocol 等）は待たずにそのまま返す"]
+///   エラー: ["一時的な通信失敗以外（接続拒否・analysis_protocol 等）は待たずにそのまま返す"]
 /// }
 #[allow(clippy::doc_markdown, clippy::doc_link_with_quotes)]
 async fn poll_with_grace<T, F, Fut>(
@@ -980,7 +980,7 @@ where
     loop {
         match fetch().await {
             Ok(value) => return Ok(value),
-            Err(error) if error.starts_with("analysis_unavailable") => {
+            Err(error) if error.starts_with(analysis_service::TRANSIENT_UNAVAILABLE_PREFIX) => {
                 // 失敗が続き始めた時刻から猶予を数える。成功すると次回は数え直す。
                 let started = *first_failure.get_or_insert_with(tokio::time::Instant::now);
                 if started.elapsed() >= grace {
@@ -1123,6 +1123,13 @@ impl IntoResponse for ApiError {
 
 #[cfg(test)]
 mod tests {
+    /// {
+    ///   責務: ["一時的な通信失敗が数回続いても、回復すれば状態確認が成功として返ることを確かめる"]
+    ///   処理: ["最初の3回は一時失敗を返し4回目で成功する fetch を渡す","成功値が返ることを検証する"]
+    ///   引数: []
+    ///   戻り値: []
+    /// }
+    #[allow(clippy::doc_markdown, clippy::doc_link_with_quotes)]
     #[tokio::test]
     async fn poll_with_grace_absorbs_transient_failures() {
         let calls = std::sync::atomic::AtomicU32::new(0);
@@ -1130,7 +1137,10 @@ mod tests {
             super::poll_with_grace(Duration::from_secs(5), Duration::from_millis(5), || async {
                 let n = calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 if n < 3 {
-                    Err("analysis_unavailable: timed out".to_owned())
+                    Err(format!(
+                        "{} timed out",
+                        analysis_service::TRANSIENT_UNAVAILABLE_PREFIX
+                    ))
                 } else {
                     Ok(n)
                 }
@@ -1139,17 +1149,42 @@ mod tests {
         assert_eq!(result, Ok(3));
     }
 
+    /// {
+    ///   責務: ["一時的な通信失敗が猶予時間を超えて続いたら、そのエラーで諦めることを確かめる"]
+    ///   処理: ["常に一時失敗を返す fetch を短い猶予で渡す","最後のエラーが返ることを検証する"]
+    ///   引数: []
+    ///   戻り値: []
+    /// }
+    #[allow(clippy::doc_markdown, clippy::doc_link_with_quotes)]
     #[tokio::test]
     async fn poll_with_grace_gives_up_after_the_grace_period() {
         let result: Result<u32, String> = super::poll_with_grace(
             Duration::from_millis(60),
             Duration::from_millis(10),
-            || async { Err("analysis_unavailable: down".to_owned()) },
+            || async {
+                Err(format!(
+                    "{} down",
+                    analysis_service::TRANSIENT_UNAVAILABLE_PREFIX
+                ))
+            },
         )
         .await;
-        assert_eq!(result, Err("analysis_unavailable: down".to_owned()));
+        assert_eq!(
+            result,
+            Err(format!(
+                "{} down",
+                analysis_service::TRANSIENT_UNAVAILABLE_PREFIX
+            ))
+        );
     }
 
+    /// {
+    ///   責務: ["一時的でないエラーは再試行せず即時に返ることを確かめる"]
+    ///   処理: ["プロトコルエラーを返す fetch を渡す","1回だけ呼ばれエラーが返ることを検証する"]
+    ///   引数: []
+    ///   戻り値: []
+    /// }
+    #[allow(clippy::doc_markdown, clippy::doc_link_with_quotes)]
     #[tokio::test]
     async fn poll_with_grace_does_not_retry_protocol_errors() {
         let calls = std::sync::atomic::AtomicU32::new(0);
