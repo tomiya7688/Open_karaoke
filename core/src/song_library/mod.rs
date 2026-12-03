@@ -344,7 +344,12 @@ impl SongLibrary {
     }
 
     #[allow(clippy::doc_markdown, clippy::doc_link_with_quotes)]
-    /// /// {"責務":"取込済みの曲のうち、元音声(`audio/original_48k.wav`)のSHA-256が一致する曲だけを一覧する(#185 185.2)","処理":["UUID昇順で候補を走査","receiptを持ち検証に通る曲だけ照合","一致がlimit+1件に達したら打ち切る"],"引数":["after: 続きのcursor(この曲IDより後)","limit: 1..=100","sha256: 64桁の小文字16進(呼び出し側で検証済み)"],"戻り値":["一致した曲のページ。receiptが無い・壊れた曲は一致対象外で、エラーとしても出さない"]}
+    /// {
+    ///   責務: [取込済みの曲のうち、元音声(`audio/original_48k.wav`)のSHA-256が一致する曲だけを一覧する(#185 185.2)]
+    ///   処理: [UUID昇順で候補を走査, receiptを持ち検証に通る曲だけ照合, 一致がlimit+1件に達したら打ち切る]
+    ///   引数: [after: 続きのcursor(この曲IDより後), limit: 1..=100, sha256: 64桁の小文字16進(呼び出し側で検証済み)]
+    ///   戻り値: [一致した曲のページ。receiptが無い・壊れた曲は一致対象外で、エラーとしても出さない]
+    /// }
     /// # Errors
     /// Rejects invalid limits or hash text, excessive catalog size and filesystem errors.
     pub fn list_by_source_audio(
@@ -399,7 +404,12 @@ impl SongLibrary {
     }
 
     #[allow(clippy::doc_markdown, clippy::doc_link_with_quotes)]
-    /// /// {"責務":"曲ディレクトリのUUIDを昇順で集める。`list`と`list_by_source_audio`が共有する","処理":["limitを検証","ルートを検査して列挙(1万件超はTooLarge)","UUID形式で正規表記の名前だけを`after`より後で残す"],"引数":["after: cursor","limit: 1..=100"],"戻り値":["昇順のUUID一覧(limit超でも全件。呼び出し側で切る)"]}
+    /// {
+    ///   責務: [曲ディレクトリのUUIDを昇順で集める。`list`と`list_by_source_audio`が共有する]
+    ///   処理: [limitを検証, ルートを検査して列挙(1万件超はTooLarge), UUID形式で正規表記の名前だけを`after`より後で残す]
+    ///   引数: [after: cursor, limit: 1..=100]
+    ///   戻り値: [昇順のUUID一覧(limit超でも全件。呼び出し側で切る)]
+    /// }
     fn sorted_ids(&self, after: Option<Uuid>, limit: usize) -> Result<Vec<Uuid>, ImportError> {
         if !(1..=100).contains(&limit) {
             return Err(ImportError::Invalid("limit must be 1..100"));

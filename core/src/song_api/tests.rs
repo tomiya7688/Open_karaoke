@@ -527,7 +527,12 @@ async fn quality_report_is_read_only_and_fails_closed() {
 }
 
 #[allow(clippy::doc_markdown, clippy::doc_link_with_quotes)]
-/// {"責務":"`GET /songs?source_audio_sha256=`が一致する曲だけを返し、不正なhashを400にする(#185 185.2)","処理":["曲を取り込む","元音声のhashで絞る","不一致は空","不正なhashと未知のクエリは400"],"引数":[],"戻り値":[]}
+/// {
+///   責務: [`GET /songs?source_audio_sha256=`が一致する曲だけを返し、不正なhashを400にする(#185 185.2)]
+///   処理: [曲を取り込む, 元音声のhashで絞る, 不一致は空, 不正なhashと未知のクエリは400]
+///   引数: [なし]
+///   戻り値: [[]]
+/// }
 #[tokio::test]
 async fn song_list_filters_by_source_audio_sha256() {
     use sha2::{Digest, Sha256};
@@ -561,7 +566,7 @@ async fn song_list_filters_by_source_audio_sha256() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert!(page["songs"].as_array().unwrap().is_empty());
+    assert_eq!(page["songs"], json!([]));
     for bad in ["abc", &"A".repeat(64)] {
         let (status, _) = call(
             &router,

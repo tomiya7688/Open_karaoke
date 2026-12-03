@@ -452,7 +452,12 @@ fn real_python_pipeline_export_is_registered_with_audio_and_reloaded() {
 }
 
 #[allow(clippy::doc_markdown, clippy::doc_link_with_quotes)]
-/// {"責務":"取込済みの曲の元音声(`audio/original_48k.wav`)をSHA-256で小文字16進にする","処理":["曲ディレクトリの元音声を読む","SHA-256を16進化"],"引数":["songs: 曲ライブラリのルート","id: 曲ID"],"戻り値":["64桁の小文字16進"]}
+/// {
+///   責務: [取込済みの曲の元音声(`audio/original_48k.wav`)をSHA-256で小文字16進にする]
+///   処理: [曲ディレクトリの元音声を読む, SHA-256を16進化]
+///   引数: [songs: 曲ライブラリのルート, id: 曲ID]
+///   戻り値: [64桁の小文字16進]
+/// }
 fn original_audio_sha256(songs: &std::path::Path, id: Uuid) -> String {
     let bytes = fs::read(songs.join(id.to_string()).join("audio/original_48k.wav")).unwrap();
     format!("{:x}", Sha256::digest(bytes))
