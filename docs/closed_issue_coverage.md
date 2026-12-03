@@ -54,7 +54,7 @@ Closed #9/#10/#11のCIは、合成tone、注釈fixture、正規化・hash・時�
 - Events: note/lyric boundary precision/recall/F1、レガート/メリスマ・非歌唱呼吸
 - Notes: onset/offset、音符数の過分割/不足、note F1、人手正解譜面との差異
 
-閾値を架空の合格率で決めず、権利処理済み開発/holdoutで校正する。
+閾値を架空の合格率で決めず、非公開の開発/holdoutで校正する。
 
 ### 4. Playbackと採点の統合は別の責務
 

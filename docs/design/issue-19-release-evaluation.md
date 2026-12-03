@@ -21,7 +21,7 @@
 **責務**: 個別Evaluator・実機手順・配布物検査の**結果を集約して判定する層**。新しいアルゴリズムは作らない。
 **評価区分（混同しない）**
 1. 合成回帰（CI）: 既存workflow（pitch/note/vocal-event/lyric-regression等、[Testing](../testing.md#ciの入り口)）。アルゴリズム回帰防止であり店頭品質ではない。
-2. 実歌唱評価: #42の権利処理済みデータ+holdout、同一条件で複数モデル比較（`dataset_manifest.py`）。指標は[Testing §機能別指標](../testing.md#機能別指標)（CER/WER、SI-SDR、alignment p95、cent誤差、note F1）。
+2. 実歌唱評価: #42の非公開データ+holdout、同一条件で複数モデル比較（`dataset_manifest.py`）。指標は[Testing §機能別指標](../testing.md#機能別指標)（CER/WER、SI-SDR、alignment p95、cent誤差、note F1）。
 3. 実機評価: Windows WASAPI実機のloopback遅延 中央値/p95、clock drift、デバイス抜き差し、長時間（店舗相当）稼働、underrun（#40/#43）。
 4. 配布物評価: クリーンWindows、SBOM/NOTICE/FFmpeg buildconf、モデルライセンス、署名/Attestation（#39/#67）。
 5. 製品評価: 「手直しなしの利用率」。人手評価の手順と母集団を事前固定。

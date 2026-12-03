@@ -11,7 +11,7 @@
 
 | 領域 (area) | 指標 (metric) | 方向 | 区分(暫定) | 証拠種別 | 担当Issue | データ源 |
 |---|---|---|---|---|---|---|
-| lyrics | cer | max | blocking | 実歌唱評価 | #18, #42 | 権利処理済み実歌唱+holdout |
+| lyrics | cer | max | blocking | 実歌唱評価 | #18, #42 | 非公開の実歌唱+holdout |
 | lyrics | wer | max | non-blocking | 実歌唱評価 | #18, #42 | 同上 |
 | alignment | boundary_p95_ms | max | blocking | 実歌唱評価 | #18, #42 | 人手境界注釈 |
 | pitch | cent_error_median | max | blocking | 実歌唱評価 | #18, #42 | 正解F0 |

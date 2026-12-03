@@ -8,7 +8,7 @@
 1. **Contract / static checks**: コード、API、保存形式、キャンセルなどが仕様通りか。
 2. **Synthetic regression**: 手製の波形・タイムラインで数値処理が期待通りか。
 3. **Real-model smoke**: 実際のモデル重みを読み、推論と入出力が動くか。
-4. **Real-singing accuracy**: 権利処理済みの人声/合成歌唱・正解歌詞・正解譜面に対する精度。
+4. **Real-singing accuracy**: 非公開の手元の人声/合成歌唱(配布しない)・正解歌詞・正解譜面に対する精度。
 5. **Release evaluation**: 店舗利用を想定したWindows実機、遅延、長時間稼働、配布物・依存ライセンスの検査。
 
 **現時点で1〜3の検証コード・workflowがあることは、4〜5の合格を意味しない。**
@@ -44,7 +44,7 @@ Path filterがあるworkflowは**全変更で必ず走るわけではない**。
 | Score Generation | note F1、onset/offset誤差、octave error | 人手検証した理想譜面 |
 | Audio clock | 48kHz整数sampleの最大誤差、stale epoch拒否、補正品質 | 実機loopbackによるroundtrip p95、clock drift、seek等の検証 |
 | Realtime Scoring | cent・タイミングずれに対する単調性、人手評価相関 | マイク歌唱・機材遅延・基準譜面 |
-| Commercial release | 依存ライセンス・同梱重み・長時間稼働 | 実配布バイナリ、実機、権利処理済みデータ |
+| Commercial release | 依存ライセンス・同梱重み・長時間稼働 | 実配布バイナリ、実機、非公開の実曲 |
 
 CI上の合成fixture閾値はアルゴリズム回帰防止用であり、店頭利用できる品質の合格閾値ではない。
 機能ごとの確定済みコマンドと個別制約は[Stem](stem_separation.md)、
@@ -116,5 +116,5 @@ GUIなしでのCI実行はJob APIまたは既存のEvaluator CLIによって可�
 
 評価領域・指標・証拠・担当Issueの表とreport.json契約、実機評価手順は[Release Evaluation](release_evaluation.md)に定義する（定義のみで、合格の記録ではない）。
 
-合格基準値は権利処理済み実評価セットで校正し、計測結果と判定根拠をリリースに紐付ける。
+合格基準値は非公開の実評価セットで校正し、計測結果と判定根拠をリリースに紐付ける。
 未評価項目を「合格」と記載しない。詳細は [Issue #19](https://github.com/tomiya7688/Open_karaoke/issues/19)。

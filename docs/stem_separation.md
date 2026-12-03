@@ -152,7 +152,7 @@ and verifies the real weights, runs separation, checks both WAVs, then checks ex
 reuse. `real-stem-metrics.json` is uploaded as a CI artifact. The synthetic test validates
 the implementation, **not accuracy on real singers or commercial karaoke readiness**.
 
-For a rights-cleared reference dataset:
+For a private (never distributed) reference dataset:
 
 ```powershell
 python -m open_karaoke_analysis.stem_evaluator --reference-vocals reference-vocals.wav --reference-accompaniment reference-backing.wav --vocals vocals.wav --accompaniment accompaniment.wav --dataset-version my-dataset-v1 --output metrics.json
