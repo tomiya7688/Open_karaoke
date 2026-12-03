@@ -318,27 +318,7 @@ impl SongLibrary {
     /// # Errors
     /// Rejects invalid limits, excessive catalog size and filesystem errors.
     pub fn list(&self, after: Option<Uuid>, limit: usize) -> Result<SongPage, ImportError> {
-        if !(1..=100).contains(&limit) {
-            return Err(ImportError::Invalid("limit must be 1..100"));
-        }
-        check_directory(&self.root)?;
-        let mut ids = Vec::new();
-        for (count, entry) in fs::read_dir(&*self.root)?.enumerate() {
-            if count >= 10_000 {
-                return Err(ImportError::TooLarge);
-            }
-            let name = entry?.file_name();
-            let Some(name) = name.to_str() else {
-                continue;
-            };
-            if let Ok(id) = Uuid::parse_str(name)
-                && id.to_string() == name
-                && after.is_none_or(|after| id > after)
-            {
-                ids.push(id);
-            }
-        }
-        ids.sort_unstable();
+        let ids = self.sorted_ids(after, limit)?;
         let next_after = (ids.len() > limit).then(|| ids[limit - 1]);
         let songs = ids
             .into_iter()
@@ -361,6 +341,88 @@ impl SongLibrary {
             })
             .collect();
         Ok(SongPage { songs, next_after })
+    }
+
+    #[allow(clippy::doc_markdown, clippy::doc_link_with_quotes)]
+    /// /// {"責務":"取込済みの曲のうち、元音声(`audio/original_48k.wav`)のSHA-256が一致する曲だけを一覧する(#185 185.2)","処理":["UUID昇順で候補を走査","receiptを持ち検証に通る曲だけ照合","一致がlimit+1件に達したら打ち切る"],"引数":["after: 続きのcursor(この曲IDより後)","limit: 1..=100","sha256: 64桁の小文字16進(呼び出し側で検証済み)"],"戻り値":["一致した曲のページ。receiptが無い・壊れた曲は一致対象外で、エラーとしても出さない"]}
+    /// # Errors
+    /// Rejects invalid limits or hash text, excessive catalog size and filesystem errors.
+    pub fn list_by_source_audio(
+        &self,
+        after: Option<Uuid>,
+        limit: usize,
+        sha256: &str,
+    ) -> Result<SongPage, ImportError> {
+        if sha256.len() != 64
+            || !sha256
+                .bytes()
+                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        {
+            return Err(ImportError::Invalid(
+                "source_audio_sha256 must be 64 lowercase hex",
+            ));
+        }
+        let mut found = Vec::new();
+        for id in self.sorted_ids(after, limit)? {
+            let Ok(path) = under(&self.root, &id.to_string()) else {
+                continue;
+            };
+            // 判定できない曲(壊れている・receiptが無い)は重複判定の対象外にする
+            let Ok((bundle, receipt)) = Self::load_at(&path, id) else {
+                continue;
+            };
+            let original = &bundle.song.files.original;
+            if receipt
+                .assets
+                .iter()
+                .any(|asset| &asset.destination == original && asset.sha256 == sha256)
+            {
+                found.push((id, bundle));
+                if found.len() > limit {
+                    break;
+                }
+            }
+        }
+        let next_after = (found.len() > limit).then(|| found[limit - 1].0);
+        let songs = found
+            .into_iter()
+            .take(limit)
+            .map(|(song_id, bundle)| SongListItem {
+                song_id,
+                title: Some(bundle.song.title),
+                artist: bundle.song.artist,
+                duration_samples: Some(bundle.song.duration_samples),
+                error: None,
+            })
+            .collect();
+        Ok(SongPage { songs, next_after })
+    }
+
+    #[allow(clippy::doc_markdown, clippy::doc_link_with_quotes)]
+    /// /// {"責務":"曲ディレクトリのUUIDを昇順で集める。`list`と`list_by_source_audio`が共有する","処理":["limitを検証","ルートを検査して列挙(1万件超はTooLarge)","UUID形式で正規表記の名前だけを`after`より後で残す"],"引数":["after: cursor","limit: 1..=100"],"戻り値":["昇順のUUID一覧(limit超でも全件。呼び出し側で切る)"]}
+    fn sorted_ids(&self, after: Option<Uuid>, limit: usize) -> Result<Vec<Uuid>, ImportError> {
+        if !(1..=100).contains(&limit) {
+            return Err(ImportError::Invalid("limit must be 1..100"));
+        }
+        check_directory(&self.root)?;
+        let mut ids = Vec::new();
+        for (count, entry) in fs::read_dir(&*self.root)?.enumerate() {
+            if count >= 10_000 {
+                return Err(ImportError::TooLarge);
+            }
+            let name = entry?.file_name();
+            let Some(name) = name.to_str() else {
+                continue;
+            };
+            if let Ok(id) = Uuid::parse_str(name)
+                && id.to_string() == name
+                && after.is_none_or(|after| id > after)
+            {
+                ids.push(id);
+            }
+        }
+        ids.sort_unstable();
+        Ok(ids)
     }
 
     fn writer_lock(&self) -> Result<File, ImportError> {

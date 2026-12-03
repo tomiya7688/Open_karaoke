@@ -525,3 +525,51 @@ async fn quality_report_is_read_only_and_fails_closed() {
         StatusCode::NOT_FOUND
     );
 }
+
+#[allow(clippy::doc_markdown, clippy::doc_link_with_quotes)]
+/// {"責務":"`GET /songs?source_audio_sha256=`が一致する曲だけを返し、不正なhashを400にする(#185 185.2)","処理":["曲を取り込む","元音声のhashで絞る","不一致は空","不正なhashと未知のクエリは400"],"引数":[],"戻り値":[]}
+#[tokio::test]
+async fn song_list_filters_by_source_audio_sha256() {
+    use sha2::{Digest, Sha256};
+    let (root, state, source) = setup().await;
+    let router = app(state);
+    let done = import(&router, source.id).await;
+    let id = done.imported_song.unwrap().song_id;
+    let bytes = std::fs::read(
+        root.path()
+            .join("songs")
+            .join(id.to_string())
+            .join("audio/original_48k.wav"),
+    )
+    .unwrap();
+    let hash = format!("{:x}", Sha256::digest(bytes));
+    let (status, page) = call(
+        &router,
+        "GET",
+        &format!("/songs?source_audio_sha256={hash}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(page["songs"].as_array().unwrap().len(), 1);
+    assert_eq!(page["songs"][0]["song_id"], id.to_string());
+    let (status, page) = call(
+        &router,
+        "GET",
+        &format!("/songs?source_audio_sha256={}", "0".repeat(64)),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(page["songs"].as_array().unwrap().is_empty());
+    for bad in ["abc", &"A".repeat(64)] {
+        let (status, _) = call(
+            &router,
+            "GET",
+            &format!("/songs?source_audio_sha256={bad}"),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+}
