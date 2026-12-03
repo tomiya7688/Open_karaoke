@@ -113,6 +113,98 @@ internal static class IngestTests
         Check(done.ImportedSong == new ImportedSongInfo(song, true), "imported_song was not parsed.");
     }
 
+    private static readonly string Hash = new('a', 64);
+
+    /// {
+    ///   責務: [DuplicateSourceAudio: 同じ元音声の曲が取込済みなら、確認なしでは解析へ進まず、続行の返答で進み、中止の返答で止まることを確かめる]
+    ///   処理: [1: 一致する曲を返すFakeで確認なしに走らせる, 2: 続行の返答で走らせる, 3: 中止の返答で走らせる, 4: 作られたJob数と結末を確認する]
+    ///   引数: []
+    ///   戻り値: []
+    /// }
+    internal static async Task DuplicateSourceAudio()
+    {
+        var existing = new SongListItem(Guid.NewGuid(), "既存", null, 1, null);
+        var none = new IngestApi { AudioSha = Hash, Duplicates = [existing] };
+        var stopped = await new SongIngestFlow(none).RunAsync(new SongIngestRequest(Source, "t"));
+        Check(stopped.Status == "duplicate" && stopped.Stage == "checking" && stopped.Duplicates is [{ Title: "既存" }] && !stopped.Succeeded,
+            $"No confirmation must stop on a duplicate: {stopped}");
+        Check(none.Created.Count == 1 && none.HashQueries.SequenceEqual([Hash]), "Analysis must not start before confirmation.");
+
+        var yes = new IngestApi { AudioSha = Hash, Duplicates = [existing] };
+        var asked = new List<int>();
+        var proceeded = await new SongIngestFlow(yes).RunAsync(new SongIngestRequest(Source, "t"), null, default,
+            (songs, _) => { asked.Add(songs.Length); return Task.FromResult(true); });
+        Check(proceeded.Succeeded && yes.Created.Count == 3 && asked.SequenceEqual([1]), $"Continue must run the whole chain: {proceeded}");
+
+        var no = new IngestApi { AudioSha = Hash, Duplicates = [existing] };
+        var declined = await new SongIngestFlow(no).RunAsync(new SongIngestRequest(Source, "t"), null, default, (_, _) => Task.FromResult(false));
+        Check(declined.Status == "duplicate" && no.Created.Count == 1, $"Decline must stop before analysis: {declined}");
+
+        var damaged = new IngestApi { AudioSha = Hash, Duplicates = [new SongListItem(Guid.NewGuid(), null, null, null, "broken")] };
+        var ignored = await new SongIngestFlow(damaged).RunAsync(new SongIngestRequest(Source, "t"));
+        Check(ignored.Succeeded, "A damaged song is not a duplicate candidate.");
+    }
+
+    /// {
+    ///   責務: [DuplicateCheckIsBestEffort: hashが無い・照合に失敗する場合は、判定できないことを理由に取込を止めないことを確かめる]
+    ///   処理: [1: hashを返さないFakeで走らせ照合を呼ばないことを確認, 2: 照合が失敗するFakeで走らせ完了することを確認]
+    ///   引数: []
+    ///   戻り値: []
+    /// }
+    internal static async Task DuplicateCheckIsBestEffort()
+    {
+        var noHash = new IngestApi { Duplicates = [new SongListItem(Guid.NewGuid(), "x", null, 1, null)] };
+        var first = await new SongIngestFlow(noHash).RunAsync(new SongIngestRequest(Source, "t"));
+        Check(first.Succeeded && noHash.HashQueries.Count == 0, "Without a hash the check is skipped.");
+        var failing = new IngestApi { AudioSha = Hash, LookupFails = true };
+        var second = await new SongIngestFlow(failing).RunAsync(new SongIngestRequest(Source, "t"));
+        Check(second.Succeeded && failing.HashQueries.Count == 1, "A failed lookup must not block the import.");
+    }
+
+    /// {
+    ///   責務: [CancelDuringDuplicateConfirmation: 確認待ちの取消が解析Jobを作らずcancelledで終わることを確かめる]
+    ///   処理: [1: 返答しない確認で止める, 2: 取消を要求する, 3: 結末とJob数を確認する]
+    ///   引数: []
+    ///   戻り値: []
+    /// }
+    internal static async Task CancelDuringDuplicateConfirmation()
+    {
+        var api = new IngestApi { AudioSha = Hash, Duplicates = [new SongListItem(Guid.NewGuid(), "x", null, 1, null)] };
+        using var cts = new CancellationTokenSource();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var run = new SongIngestFlow(api).RunAsync(new SongIngestRequest(Source, "t"), null, cts.Token, async (_, token) =>
+        {
+            entered.TrySetResult();
+            await Task.Delay(Timeout.Infinite, token);
+            return true;
+        });
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await cts.CancelAsync();
+        var outcome = await run;
+        Check(outcome.Status == "cancelled" && outcome.Stage == "checking" && api.Created.Count == 1, $"Unexpected outcome: {outcome}");
+    }
+
+    /// {
+    ///   責務: [SourceAudioListRequest: 本物のクライアントがsource_audio_sha256つきで一覧を要求し、不正なhashを送らないことを確かめる]
+    ///   処理: [1: 要求URLを記録するhandlerで呼ぶ, 2: クエリを確認する, 3: 不正なhashが例外になることを確認する]
+    ///   引数: []
+    ///   戻り値: []
+    /// }
+    internal static async Task SourceAudioListRequest()
+    {
+        var uris = new List<string>();
+        var song = Guid.NewGuid();
+        using var client = SongTests.TestClient((request, _) =>
+        {
+            uris.Add(request.RequestUri!.PathAndQuery);
+            return Task.FromResult(SongTests.Raw($"{{\"songs\":[{{\"song_id\":\"{song}\",\"title\":\"t\",\"artist\":null,\"duration_samples\":1,\"error\":null}}],\"next_after\":null}}"));
+        });
+        var page = await client.ListSongsBySourceAudioAsync(Hash);
+        Check(uris.Count == 1 && uris[0].Contains("source_audio_sha256=" + Hash) && page.Songs.Length == 1 && page.Songs[0].SongId == song, "List request was wrong: " + string.Join(",", uris));
+        await Throws<ArgumentException>(() => client.ListSongsBySourceAudioAsync("ABC"));
+        Check(uris.Count == 1, "An invalid hash must not be sent.");
+    }
+
     /// {
     ///   責務: [SyncProgress: 通知を呼び出し元のスレッドで同期的に受け取るIProgress(Progress&lt;T&gt;の遅延を避ける)]
     ///   フィールド: [handler: 受け取る処理]
@@ -135,6 +227,10 @@ internal static class IngestTests
         public string? HoldKind { get; init; }
         public bool NoWav { get; init; }
         public bool NoTerminal { get; init; }
+        public string? AudioSha { get; init; }
+        public SongListItem[] Duplicates { get; init; } = [];
+        public bool LookupFails { get; init; }
+        public List<string> HashQueries { get; } = [];
         public Guid InstanceId { get; } = Guid.NewGuid();
         public Guid ImportedId { get; } = Guid.NewGuid();
         public List<SongListItem> Songs { get; } = [];
@@ -175,7 +271,14 @@ internal static class IngestTests
             id, kind, status, progress, status,
             status == "failed" ? "boom: " + kind : null,
             status == "completed" && kind == "audio.import" ? (NoWav ? ["imports/x/normalized.json"] : [Wav, "imports/x/normalized.json"]) : [],
-            ImportedSong: status == "completed" && kind == "song.import" ? new ImportedSongInfo(ImportedId, false) : null);
+            ImportedSong: status == "completed" && kind == "song.import" ? new ImportedSongInfo(ImportedId, false) : null,
+            AudioSha256: status == "completed" && kind == "audio.import" ? AudioSha : null);
+
+        public Task<SongPage> ListSongsBySourceAudioAsync(string sha256, CancellationToken cancellationToken = default)
+        {
+            HashQueries.Add(sha256);
+            return LookupFails ? throw new InvalidDataException("lookup failed") : Task.FromResult(new SongPage(Duplicates, null));
+        }
 
         public Task<CoreIdentity> GetIdentityAsync(CancellationToken cancellationToken = default) => Task.FromResult(new CoreIdentity("open-karaoke-core", 1, InstanceId));
         public Task<JsonElement> GetModelsAsync(CancellationToken cancellationToken = default) => Task.FromResult(JsonSerializer.SerializeToElement(new { models = Array.Empty<object>() }));

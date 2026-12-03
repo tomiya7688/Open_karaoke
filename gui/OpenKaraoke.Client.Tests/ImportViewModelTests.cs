@@ -63,6 +63,33 @@ internal static class ImportViewModelTests
     }
 
     /// {
+    ///   責務: [DuplicatePrompt: 重複の確認が表示され、返答で続行・中止が分かれ、確認が消えることを確かめる]
+    ///   処理: [1: 一致する曲を返すFakeで開始し確認表示を待つ, 2: 中止で止まり曲が通知されないことを確認, 3: 続行で登録まで進むことを確認]
+    ///   引数: []
+    ///   戻り値: []
+    /// }
+    internal static async Task DuplicatePrompt()
+    {
+        foreach (var proceed in new[] { false, true })
+        {
+            var api = new IngestTests.IngestApi { AudioSha = new string('a', 64), Duplicates = [new SongListItem(Guid.NewGuid(), "既存の曲", null, 1, null)] };
+            var model = new SongImportViewModel();
+            var imported = new List<Guid>();
+            model.Imported += imported.Add;
+            model.Attach(api, CancellationToken.None);
+            model.SourcePath = Source;
+            var run = model.StartAsync();
+            for (var i = 0; i < 500 && !model.HasDuplicatePrompt; i++) await Task.Delay(10);
+            Check(model.HasDuplicatePrompt && model.DuplicateMessage.Contains("既存の曲") && model.IsBusy, "The duplicate prompt was not shown.");
+            model.ResolveDuplicate(proceed);
+            await run.WaitAsync(TimeSpan.FromSeconds(10));
+            Check(!model.HasDuplicatePrompt && model.DuplicateMessage.Length == 0 && !model.IsBusy, "The prompt stayed after the answer.");
+            if (proceed) Check(model.Status == "曲を登録しました" && imported.SequenceEqual([api.ImportedId]), $"Continue did not register: {model.Status}");
+            else Check(model.Status.StartsWith("同じ音源の曲が登録済み", StringComparison.Ordinal) && imported.Count == 0 && api.Created.Count == 1, $"Stop was shown wrongly: {model.Status}");
+        }
+    }
+
+    /// {
     ///   責務: [CancelAndDetach: 取消が現在の段だけを止めて表示され、切断後の結果は捨てられることを確かめる]
     ///   処理: [1: 解析で止めて取消し、文言とJob取消を確認する, 2: 別の実行を切断し、通知と状態更新が起きないことを確認する]
     ///   引数: []

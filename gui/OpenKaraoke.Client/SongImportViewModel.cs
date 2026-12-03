@@ -34,6 +34,8 @@ public sealed class SongImportViewModel : INotifyPropertyChanged
     private string _stage = "";
     private double _progress;
     private string _status = "Coreに接続すると曲を取り込めます";
+    private TaskCompletionSource<bool>? _duplicatePrompt;
+    private string _duplicateMessage = "";
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -70,6 +72,47 @@ public sealed class SongImportViewModel : INotifyPropertyChanged
     public string Stage => _stage;
     public double Progress => _progress * 100;
     public string Status => _status;
+    /// <summary>同じ元音声の曲が取込済みで、続行するか利用者の返答を待っている間はtrue。</summary>
+    public bool HasDuplicatePrompt => _duplicatePrompt is not null;
+    public string DuplicateMessage => _duplicateMessage;
+
+    /// {
+    ///   責務: [ResolveDuplicate: 重複の確認に利用者の返答を伝える]
+    ///   処理: [確認待ちでなければ何もしない。待っていれば返答で待ちを解く(続行ならtrue)]
+    ///   引数: [proceed: 続行するならtrue、中止ならfalse]
+    ///   戻り値: []
+    /// }
+    public void ResolveDuplicate(bool proceed) => _duplicatePrompt?.TrySetResult(proceed);
+
+    /// {
+    ///   責務: [AskDuplicateAsync: 取込済みの同じ音源を示して、続行するか利用者に尋ねる]
+    ///   処理: [1: 一致した曲名を並べた確認文を作って表示する, 2: 返答か取消まで待つ, 3: 終わったら確認表示を消す]
+    ///   引数: [songs: 一致した曲, generation: 開始時の世代, cancellationToken: 取消]
+    ///   戻り値: [続行するならtrue]
+    /// }
+    private async Task<bool> AskDuplicateAsync(SongListItem[] songs, long generation, CancellationToken cancellationToken)
+    {
+        var names = string.Join("、", songs.Take(3).Select(song => Plain(song.Title ?? song.SongId.ToString("D"))));
+        var more = songs.Length > 3 ? $" ほか{songs.Length - 3}件" : "";
+        var prompt = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (_sync)
+        {
+            if (generation != _generation) return false;
+            _duplicatePrompt = prompt;
+            _duplicateMessage = $"同じ音源の曲がすでに登録されています: {names}{more}。それでも解析して別の曲として登録しますか?";
+            _status = "重複の確認待ち";
+        }
+        Changed();
+        try { return await prompt.Task.WaitAsync(cancellationToken).ConfigureAwait(true); }
+        finally
+        {
+            lock (_sync)
+            {
+                if (ReferenceEquals(_duplicatePrompt, prompt)) { _duplicatePrompt = null; _duplicateMessage = ""; }
+            }
+            Changed();
+        }
+    }
     /// {
     ///   責務: [CanStart: 取込を開始できるかを返す]
     ///   処理: [接続済み・実行中でない・絶対パス・曲名ありを全て満たすか調べる]
@@ -109,6 +152,8 @@ public sealed class SongImportViewModel : INotifyPropertyChanged
         _busy = false;
         _stage = "";
         _progress = 0;
+        _duplicatePrompt = null;
+        _duplicateMessage = "";
         _status = "Coreに接続すると曲を取り込めます";
         Changed();
     }
@@ -151,13 +196,17 @@ public sealed class SongImportViewModel : INotifyPropertyChanged
         {
             var outcome = await new SongIngestFlow(api).RunAsync(
                 new SongIngestRequest(_sourcePath.Trim(), _title.Trim()),
-                new Progress<SongIngestProgress>(p => OnProgress(generation, p)), run.Token).ConfigureAwait(true);
+                new Progress<SongIngestProgress>(p => OnProgress(generation, p)), run.Token,
+                (songs, token) => AskDuplicateAsync(songs, generation, token)).ConfigureAwait(true);
             if (generation != _generation) return;
             switch (outcome.Status)
             {
                 case "completed":
                     imported = outcome.Song!.SongId;
                     status = outcome.Song.Reused ? "登録済みの曲を再利用しました" : "曲を登録しました";
+                    break;
+                case "duplicate":
+                    status = "同じ音源の曲が登録済みのため、取り込みを中止しました(曲は登録されていません)";
                     break;
                 case "cancelled":
                     status = $"取り消しました({StageLabel(outcome.Stage)}で停止。曲は登録されていません)";
@@ -237,6 +286,7 @@ public sealed class SongImportViewModel : INotifyPropertyChanged
         "normalizing" => "音源を変換中",
         "analyzing" => "曲を解析中",
         "importing" => "曲ライブラリへ登録中",
+        "checking" => "重複を確認中",
         _ => stage,
     };
 

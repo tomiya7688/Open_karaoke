@@ -25,7 +25,7 @@ public sealed record JobSnapshot(
     string? Error, string[] Artifacts,
     string? ModelId = null, string? ModelSource = null, string? SelectedModelId = null,
     string? SelectionFallbackReason = null, System.Text.Json.JsonElement? ModelPlan = null,
-    ImportedSongInfo? ImportedSong = null)
+    ImportedSongInfo? ImportedSong = null, string? AudioSha256 = null)
 {
     public bool IsTerminal => Status is "completed" or "failed" or "cancelled";
 }
@@ -208,6 +208,15 @@ public interface ICoreApi
     Task<JobSnapshot> CancelJobAsync(Guid id, CancellationToken cancellationToken = default);
     IAsyncEnumerable<JobSnapshot> WatchJobAsync(Guid id, CancellationToken cancellationToken = default);
     Task<SongPage> ListSongsAsync(Guid? after = null, CancellationToken cancellationToken = default);
+
+    /// {
+    ///   責務: [ListSongsBySourceAudioAsync: 元音声のSHA-256が同じ曲を絞り込む(重複取込の検出。#185)]
+    ///   処理: [既定は「一致なし」を返す(未対応のCore・Fakeでは取込を止めない)]
+    ///   引数: [sha256: 64桁の小文字16進, cancellationToken: 中断]
+    ///   戻り値: [一致した曲の1ページ(最大100件)]
+    /// }
+    Task<SongPage> ListSongsBySourceAudioAsync(string sha256, CancellationToken cancellationToken = default)
+        => Task.FromResult(new SongPage([], null));
     Task<SongBundle> GetSongAsync(Guid id, CancellationToken cancellationToken = default);
 
     /// {
@@ -470,6 +479,23 @@ public sealed class CoreApiClient : ICoreApi, IDisposable
         var page = await SendAsync<SongPage>(HttpMethod.Get, path, null, cancellationToken).ConfigureAwait(false);
         if (page.Songs is null || page.Songs.Length > 100 || page.Songs.Any(song => song is null || song.SongId == Guid.Empty) ||
             (page.NextAfter is { } next && (page.Songs.Length == 0 || page.Songs[^1].SongId != next)))
+            throw new InvalidDataException("Invalid Core song list.");
+        return page;
+    }
+
+    /// {
+    ///   責務: [ListSongsBySourceAudioAsync: 元音声のSHA-256が同じ曲を1ページ(最大100件)取得する]
+    ///   処理: [1: hashの形式を確かめる, 2: source_audio_sha256つきで曲一覧を要求する, 3: 一覧の形式を確かめる]
+    ///   引数: [sha256: 64桁の小文字16進, cancellationToken: 中断]
+    ///   戻り値: [一致した曲の1ページ]
+    ///   エラー: [ArgumentException: hashの形式が不正, InvalidDataException: 一覧の形式が不正, CoreApiException: Coreが失敗を返した]
+    /// }
+    public async Task<SongPage> ListSongsBySourceAudioAsync(string sha256, CancellationToken cancellationToken = default)
+    {
+        if (sha256 is not { Length: 64 } || !sha256.All(c => c is (>= '0' and <= '9') or (>= 'a' and <= 'f')))
+            throw new ArgumentException("A 64-character lowercase hex SHA-256 is required.", nameof(sha256));
+        var page = await SendAsync<SongPage>(HttpMethod.Get, $"songs?limit=100&source_audio_sha256={sha256}", null, cancellationToken).ConfigureAwait(false);
+        if (page.Songs is null || page.Songs.Length > 100 || page.Songs.Any(song => song is null || song.SongId == Guid.Empty))
             throw new InvalidDataException("Invalid Core song list.");
         return page;
     }

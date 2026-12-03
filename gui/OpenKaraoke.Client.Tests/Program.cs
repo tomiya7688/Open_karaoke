@@ -73,8 +73,13 @@ internal static class Program
             ("cancel only the current import stage", IngestTests.CancelStopsOnlyTheCurrentStage),
             ("reject invalid import input and contract violations", IngestTests.InvalidInputAndContract),
             ("send import job bodies and read the imported song", IngestTests.RequestBodies),
+            ("stop or continue the import when the same source audio is already registered", IngestTests.DuplicateSourceAudio),
+            ("do not block the import when the duplicate check cannot decide", IngestTests.DuplicateCheckIsBestEffort),
+            ("cancel while the duplicate confirmation is pending", IngestTests.CancelDuringDuplicateConfirmation),
+            ("filter the song list by source audio hash", IngestTests.SourceAudioListRequest),
             ("validate import input and default the title", () => { ImportViewModelTests.Validation(); return Task.CompletedTask; }),
             ("show import success and failure and announce the song", ImportViewModelTests.SuccessAndFailure),
+            ("ask before importing a duplicate and follow the answer", ImportViewModelTests.DuplicatePrompt),
             ("cancel an import and drop a late result after disconnect", ImportViewModelTests.CancelAndDetach),
             ("wire the import to connect, disconnect and the song list", ImportViewModelTests.ShellWiring),
         };
