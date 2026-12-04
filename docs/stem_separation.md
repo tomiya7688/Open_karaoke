@@ -22,6 +22,14 @@ in float32 output and set `exceeds_unity`. The playback mixer must provide headr
 Mixture reconstruction is a structural invariant, **not** a separation-quality score.
 Outputs are not yet attached automatically to SongStore or a library GUI.
 
+## Non-finite GPU output
+
+With CUDA, a chunk whose two channels are almost identical can make the Wiener
+post-filter return NaN. Only such a chunk is recomputed on the CPU with the same
+weights and options, and the model then returns to the GPU. `stems.json` records the
+number of recomputed chunks in `cpu_fallback_chunks`. Output that is still non-finite
+fails the job with `invalid_model_output`.
+
 ## Developer invocation
 
 Install matching PyTorch/torchaudio builds for the target device, then:

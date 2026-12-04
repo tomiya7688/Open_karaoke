@@ -276,3 +276,39 @@ def test_bad_download_never_published(tmp_path, monkeypatch):
     assert error.value.detail.code == "model_integrity"
     assert not list(tmp_path.rglob("*.pth"))
     assert not list(tmp_path.rglob(".download-*"))
+
+
+@pytest.mark.parametrize(
+    ("device", "calls", "fallbacks"), [("cuda", ["cuda", "cpu"], 1), ("cpu", ["cpu"], 0)]
+)
+def test_non_finite_gpu_chunk_is_recomputed_on_cpu(device, calls, fallbacks):
+    """
+    {
+      責務: [GPUの非有限出力が同じ区間のCPU再計算へ切り替わることを確認する],
+      処理: [1: cudaだけNaNを返すbackendで推定する, 2: 呼び出し順と件数と出力を検査する],
+      引数: [device: 既定device, calls: 期待する呼び出し順, fallbacks: 期待する件数],
+      戻り値: []
+    }
+    """
+
+    class NanOnGpu(stem_backend.UmxHqBackend):
+        seen: list
+
+        def _separate(self, samples, used):
+            """
+            {
+              責務: [deviceごとの出力を模擬する],
+              処理: [1: 呼び出しを記録し, 2: cudaならNaNを返す],
+              引数: [samples: 入力区間, used: 指定device],
+              戻り値: [入力と同じ形の配列]
+            }
+            """
+            self.seen.append(used)
+            return np.full_like(samples, np.nan) if used == "cuda" else samples * 0.5
+
+    backend = NanOnGpu()
+    backend.seen, backend.device = [], device
+    result = backend.vocals(np.ones((8, 2), dtype=np.float32))
+    assert backend.seen == calls
+    assert backend.cpu_fallback_chunks == fallbacks
+    assert np.array_equal(result, np.full((8, 2), 0.5, dtype=np.float32))
