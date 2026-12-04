@@ -89,9 +89,15 @@ def verified_weights(context: AnalysisContext) -> Path:
 
 
 class UmxHqBackend:
-    """Model-independent pipeline expects identity(), prepare(), and vocals()."""
+    """
+    {
+      責務: [Open-Unmixの重みを読み込み、区間ごとの歌声を推定する],
+      フィールド: [model: 分離器, device: 推定device, context: 中止を確認する解析context,
+        cpu_fallback_chunks: GPUで非有限値が出てCPUで計算し直した区間数]
+    }
+    """
 
-    # GPUで非有限値が出てCPUで計算し直した区間数。
+    context: AnalysisContext | None = None
     cpu_fallback_chunks = 0
 
     def identity(self, device: str) -> dict:
@@ -148,13 +154,15 @@ class UmxHqBackend:
         ).to(device)
         self.model.freeze()
         self.device = device
+        self.context = context
         context.checkpoint()
 
     def vocals(self, samples):
         """
         {
           責務: [1区間の歌声を推定し、GPUで非有限値が出た区間だけ同じモデルをCPUで計算し直す],
-          処理: [1: 指定deviceで推定する, 2: GPU出力が非有限ならCPUで再推定して件数を数える],
+          処理: [1: 指定deviceで推定する, 2: GPU出力が非有限なら中止を確認する,
+            3: CPUで再推定して件数を数える],
           引数: [samples: 44.1 kHzのfloat32 frames x 2ch],
           戻り値: [入力と同じ形の歌声。CPUでも非有限値なら呼び出し側の検査で失敗する]
         }
@@ -164,6 +172,8 @@ class UmxHqBackend:
         result = self._separate(samples, self.device)
         # ほぼモノラルの区間では、GPUのWiener後処理がNaNを返すことがある。
         if self.device != "cpu" and not np.isfinite(result).all():
+            if self.context is not None:
+                self.context.checkpoint()
             self.cpu_fallback_chunks += 1
             result = self._separate(samples, "cpu")
         return result
