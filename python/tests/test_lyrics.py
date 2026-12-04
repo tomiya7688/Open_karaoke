@@ -310,6 +310,21 @@ def test_decoding_uses_seeded_temperature_fallback(monkeypatch):
     assert seen["logprob_threshold"] is None and seen["no_speech_threshold"] is None
     assert backend.identity()["decoding"]["temperatures"] == list(seen["temperature"])
 
+    def lost_device():
+        """
+        {
+          責務: [GPUを参照できない状態を模擬する],
+          処理: [1: RuntimeErrorを送出する],
+          引数: [],
+          戻り値: []
+        }
+        """
+        raise RuntimeError("device lost")
+
+    torch.cuda = SimpleNamespace(current_device=lost_device)
+    with pytest.raises(ServiceError, match="transcription failed"):
+        backend.transcribe(None, {**options, "device": "cuda"})
+
 
 def test_import_is_lazy():
     code = (

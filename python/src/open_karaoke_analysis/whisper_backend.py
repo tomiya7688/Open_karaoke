@@ -167,8 +167,8 @@ class WhisperBackend:
             raise ServiceError("model_not_ready", "Whisper is not ready", 503)
         import torch
 
-        devices = [torch.cuda.current_device()] if options["device"] == "cuda" else []
         try:
+            devices = [torch.cuda.current_device()] if options["device"] == "cuda" else []
             with torch.random.fork_rng(devices=devices):
                 torch.manual_seed(DECODE_SEED)
                 # Array input is already mono/16 kHz: no FFmpeg subprocess or network audio I/O.
