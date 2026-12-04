@@ -128,4 +128,5 @@ def separate_audio(source: Path, directory: Path, backend, context, options: dic
         "peak_amplitude": peaks,
         "exceeds_unity": any(p > 1 for p in peaks.values()),
         "reconstruction_peak_error": reconstruction_peak,
+        "cpu_fallback_chunks": getattr(backend, "cpu_fallback_chunks", 0),
     }

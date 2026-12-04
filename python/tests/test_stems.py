@@ -120,6 +120,25 @@ def test_cache_hit_content_identity_and_no_hardlinks(tmp_path):
     assert (tmp_path / third[0]).read_bytes() == (tmp_path / second[0]).read_bytes()
 
 
+def test_cache_without_fallback_count_reports_zero(tmp_path):
+    """
+    {
+      責務: [件数の項目がない旧キャッシュでもstems.jsonに0件が出ることを確認する],
+      処理: [1: キャッシュを作る, 2: 項目を取り除く, 3: 再実行して件数を検査する],
+      引数: [tmp_path: contextの作業ディレクトリ],
+      戻り値: []
+    }
+    """
+    sf.write(tmp_path / "input.wav", signal(48001), 48_000, subtype="FLOAT")
+    _, a = execute(tmp_path)
+    path = tmp_path / "cache/stems/v1" / a["cache_key"] / "cache.json"
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    del manifest["audio"]["cpu_fallback_chunks"]
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    _, b = execute(tmp_path, prefix="jobs/test/two")
+    assert b["cache_hit"] and b["cpu_fallback_chunks"] == 0
+
+
 def test_input_options_and_model_versions_invalidate_cache(tmp_path):
     sf.write(tmp_path / "input.wav", signal(48001), 48_000, subtype="FLOAT")
     _, a = execute(tmp_path)
@@ -276,3 +295,78 @@ def test_bad_download_never_published(tmp_path, monkeypatch):
     assert error.value.detail.code == "model_integrity"
     assert not list(tmp_path.rglob("*.pth"))
     assert not list(tmp_path.rglob(".download-*"))
+
+
+@pytest.mark.parametrize(
+    ("device", "calls", "fallbacks"), [("cuda", ["cuda", "cpu"], 1), ("cpu", ["cpu"], 0)]
+)
+def test_non_finite_gpu_chunk_is_recomputed_on_cpu(device, calls, fallbacks):
+    """
+    {
+      責務: [GPUの非有限出力が同じ区間のCPU再計算へ切り替わることを確認する],
+      処理: [1: cudaだけNaNを返すbackendで推定する, 2: 呼び出し順と件数と出力を検査する],
+      引数: [device: 既定device, calls: 期待する呼び出し順, fallbacks: 期待する件数],
+      戻り値: []
+    }
+    """
+
+    class NanOnGpu(stem_backend.UmxHqBackend):
+        seen: list
+        inputs: list
+
+        def _separate(self, samples, used):
+            """
+            {
+              責務: [deviceごとの出力を模擬する],
+              処理: [1: 呼び出しを記録し, 2: cudaならNaNを返す],
+              引数: [samples: 入力区間, used: 指定device],
+              戻り値: [入力と同じ形の配列]
+            }
+            """
+            self.seen.append(used)
+            self.inputs.append(samples.copy())
+            return np.full_like(samples, np.nan) if used == "cuda" else samples * 0.5
+
+    backend = NanOnGpu()
+    backend.seen, backend.inputs, backend.device = [], [], device
+    # 区間の取り違えを検出できるよう、位置ごとに値が違う入力を使う。
+    chunk = np.arange(16, dtype=np.float32).reshape(8, 2)
+    result = backend.vocals(chunk)
+    assert backend.seen == calls
+    assert backend.cpu_fallback_chunks == fallbacks
+    assert all(np.array_equal(seen, chunk) for seen in backend.inputs)
+    assert np.array_equal(result, chunk * 0.5)
+
+
+def test_cancelled_job_does_not_start_cpu_retry(tmp_path):
+    """
+    {
+      責務: [中止要求の後はCPU再計算を始めないことを確認する],
+      処理: [1: GPU推定中に中止を要求する, 2: 中止例外とGPU呼び出しだけであることを検査する],
+      引数: [tmp_path: contextの作業ディレクトリ],
+      戻り値: []
+    }
+    """
+    ctx = context(tmp_path)
+    seen = []
+
+    class CancelOnGpu(stem_backend.UmxHqBackend):
+        def _separate(self, samples, used):
+            """
+            {
+              責務: [GPU推定中の中止要求を模擬する],
+              処理: [1: 呼び出しを記録し, 2: 中止を要求してNaNを返す],
+              引数: [samples: 入力区間, used: 指定device],
+              戻り値: [非有限値の配列]
+            }
+            """
+            seen.append(used)
+            ctx.cancelled.set()
+            return np.full_like(samples, np.nan)
+
+    backend = CancelOnGpu()
+    backend.device, backend.context = "cuda", ctx
+    with pytest.raises(AnalysisCancelled):
+        backend.vocals(np.ones((8, 2), dtype=np.float32))
+    assert seen == ["cuda"]
+    assert backend.cpu_fallback_chunks == 0

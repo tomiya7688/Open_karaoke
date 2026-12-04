@@ -189,6 +189,8 @@ class StemsAdapter:
                             "input_sha256": input_hash,
                             "cache_key": key,
                             "cache_hit": hit,
+                            # この項目がない旧キャッシュは、CPU再計算なしで作られている。
+                            "cpu_fallback_chunks": 0,
                             **manifest["audio"],
                             "files": dict(zip(("vocals", "accompaniment"), artifacts, strict=True)),
                             "output_sha256": manifest["sha256"],
