@@ -2,8 +2,10 @@ import copy
 import json
 import subprocess
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 from threading import Event
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -252,6 +254,61 @@ def test_model_identity_is_explicit():
     assert len(identity["weights_sha256"]) == 64
     with pytest.raises(ValueError):
         WhisperBackend("arbitrary-url")
+
+
+def test_decoding_uses_seeded_temperature_fallback(monkeypatch):
+    """
+    {
+      責務: [温度列としきい値を渡し、乱数を固定して呼び出し元の状態を戻すことを確認する],
+      処理: [1: torchとmodelを模擬する, 2: 推論する, 3: 引数と呼び出し順とidentityを検査する],
+      引数: [monkeypatch: torchの差し替えに使う],
+      戻り値: []
+    }
+    """
+    events, seen = [], {}
+
+    @contextmanager
+    def fork_rng(devices):
+        """
+        {
+          責務: [乱数状態の退避と復元を記録する],
+          処理: [1: 開始を記録し, 2: 終了を記録する],
+          引数: [devices: 退避するGPU],
+          戻り値: [context manager]
+        }
+        """
+        events.append(("fork", devices))
+        yield
+        events.append("restore")
+
+    torch = SimpleNamespace(
+        random=SimpleNamespace(fork_rng=fork_rng),
+        manual_seed=lambda seed: events.append(("seed", seed)),
+    )
+    monkeypatch.setitem(sys.modules, "torch", torch)
+
+    def transcribe(audio, **kwargs):
+        """
+        {
+          責務: [Whisperの推論を模擬する],
+          処理: [1: 引数を記録する],
+          引数: [audio: 入力, kwargs: 推論の指定],
+          戻り値: [空の応答]
+        }
+        """
+        events.append("transcribe")
+        seen.update(kwargs)
+        return {"segments": []}
+
+    backend = WhisperBackend()
+    backend.model = SimpleNamespace(transcribe=transcribe)
+    options = {"language": "ja", "device": "cpu", "beam_size": 5}
+    assert backend.transcribe(None, options) == {"segments": []}
+    assert events == [("fork", []), ("seed", 0), "transcribe", "restore"]
+    assert seen["temperature"] == (0.0, 0.2, 0.4, 0.6, 0.8, 1.0)
+    assert seen["compression_ratio_threshold"] == 2.4
+    assert seen["logprob_threshold"] is None and seen["no_speech_threshold"] is None
+    assert backend.identity()["decoding"]["temperatures"] == list(seen["temperature"])
 
 
 def test_import_is_lazy():

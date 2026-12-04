@@ -64,6 +64,17 @@ not calibrated lyric correctness probabilities. Canonical text/timing confidence
 Low log probability, possible non-speech, compression and repetition are review flags. Genuine
 choruses are not deleted merely because their text repeats. Original ASR responses remain intact.
 
+## Decoding
+
+Each window starts at temperature 0 with beam search. When the compression ratio of a decoded
+window exceeds 2.4 (heavy repetition), Whisper decodes it again with the next temperature of its
+standard schedule (0.2, 0.4, 0.6, 0.8, 1.0). Log-probability and no-speech thresholds stay
+disabled so that low-confidence hypotheses are kept. Retries sample at a nonzero temperature, so
+every window starts from the same fixed seed and the caller's random state is restored. Equal
+output across different hardware or runtime versions is not guaranteed. The schedule, threshold
+and seed are part of the model identity; each ASR segment keeps the temperature actually used.
+A window that still repeats at the last temperature is kept and flagged for review.
+
 ## Time, memory and cancellation
 
 Read a job-local byte snapshot and process 28-second ownership intervals, with up to one second
