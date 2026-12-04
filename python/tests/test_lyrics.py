@@ -256,34 +256,46 @@ def test_model_identity_is_explicit():
         WhisperBackend("arbitrary-url")
 
 
-def test_decoding_uses_seeded_temperature_fallback(monkeypatch):
+@pytest.mark.parametrize(("device", "restored"), [("cpu", []), ("cuda", [1])])
+def test_decoding_uses_seeded_temperature_fallback(monkeypatch, device, restored):
     """
     {
       責務: [温度列としきい値を渡し、乱数を固定して呼び出し元の状態を戻すことを確認する],
-      処理: [1: torchとmodelを模擬する, 2: 推論する, 3: 引数と呼び出し順とidentityを検査する],
-      引数: [monkeypatch: torchの差し替えに使う],
+      処理: [1: 状態を持つtorchとmodelを模擬する, 2: 推論する, 3: 引数と状態とidentityを検査する],
+      引数: [monkeypatch: torchの差し替えに使う, device: 推論device, restored: 退避されるGPU],
       戻り値: []
     }
     """
-    events, seen = [], {}
+    # 生成器ごとの状態。GPU 0は使わない別のGPUを表す。
+    states = {"cpu": "caller-cpu", 0: "caller-gpu0", 1: "caller-gpu1"}
+    forked, seen, during = [], {}, {}
 
     @contextmanager
     def fork_rng(devices):
         """
         {
-          責務: [乱数状態の退避と復元を記録する],
-          処理: [1: 開始を記録し, 2: 終了を記録する],
+          責務: [実物と同じくCPUと指定GPUの乱数状態だけを退避して戻す],
+          処理: [1: 状態を退避し, 2: 終了時に戻す],
           引数: [devices: 退避するGPU],
           戻り値: [context manager]
         }
         """
-        events.append(("fork", devices))
-        yield
-        events.append("restore")
+        forked.append(devices)
+        saved = {key: states[key] for key in ["cpu", *devices]}
+        try:
+            yield
+        finally:
+            states.update(saved)
 
     torch = SimpleNamespace(
         random=SimpleNamespace(fork_rng=fork_rng),
-        manual_seed=lambda seed: events.append(("seed", seed)),
+        default_generator=SimpleNamespace(manual_seed=lambda seed: states.__setitem__("cpu", seed)),
+        cuda=SimpleNamespace(
+            current_device=lambda: 1,
+            manual_seed=lambda seed: states.__setitem__(1, seed),
+        ),
+        # 全生成器を書き換える呼び出し。使うとGPU 0が戻らず検査に失敗する。
+        manual_seed=lambda seed: states.update({key: seed for key in states}),
     )
     monkeypatch.setitem(sys.modules, "torch", torch)
 
@@ -296,15 +308,19 @@ def test_decoding_uses_seeded_temperature_fallback(monkeypatch):
           戻り値: [空の応答]
         }
         """
-        events.append("transcribe")
+        during.update(states)
         seen.update(kwargs)
+        states.update({key: "advanced" for key in ["cpu", *restored]})
         return {"segments": []}
 
     backend = WhisperBackend()
     backend.model = SimpleNamespace(transcribe=transcribe)
-    options = {"language": "ja", "device": "cpu", "beam_size": 5}
+    options = {"language": "ja", "device": device, "beam_size": 5}
+    before = dict(states)
     assert backend.transcribe(None, options) == {"segments": []}
-    assert events == [("fork", []), ("seed", 0), "transcribe", "restore"]
+    assert forked == [restored]
+    assert all(during[key] == 0 for key in ["cpu", *restored])
+    assert states == before
     assert seen["temperature"] == (0.0, 0.2, 0.4, 0.6, 0.8, 1.0)
     assert seen["compression_ratio_threshold"] == 2.4
     assert seen["logprob_threshold"] is None and seen["no_speech_threshold"] is None

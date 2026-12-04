@@ -170,7 +170,10 @@ class WhisperBackend:
         try:
             devices = [torch.cuda.current_device()] if options["device"] == "cuda" else []
             with torch.random.fork_rng(devices=devices):
-                torch.manual_seed(DECODE_SEED)
+                # torch.manual_seedは全GPUの乱数を書き換えるため、復元する生成器だけに設定する。
+                torch.default_generator.manual_seed(DECODE_SEED)
+                if devices:
+                    torch.cuda.manual_seed(DECODE_SEED)
                 # Array input is already mono/16 kHz: no FFmpeg subprocess or network audio I/O.
                 # Keep low-confidence raw hypotheses; the adapter flags them separately.
                 return self.model.transcribe(
