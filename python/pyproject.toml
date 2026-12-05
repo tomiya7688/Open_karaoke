@@ -10,6 +10,9 @@ requires-python = ">=3.11"
 license = "Apache-2.0"
 dependencies = [
     "certifi>=2026.10.19", "fastapi>=0.115,<1", "pydantic>=2.9,<3", "uvicorn>=0.30,<1",
+    # FastAPIが使うopentelemetry._logs.get_loggerは1.46.0で引数が変わり、全APIが例外になる。
+    # FastAPI側が対応した版を確認できるまで上限を置く。
+    "opentelemetry-api>=1.44,<1.46",
 ]
 
 [project.optional-dependencies]
