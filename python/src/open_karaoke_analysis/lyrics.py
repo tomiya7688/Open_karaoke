@@ -20,7 +20,7 @@ RATE = 48_000
 CORE_SAMPLES = 28 * RATE
 CONTEXT_SAMPLES = RATE
 MAX_DURATION = 3600 * RATE
-PIPELINE_VERSION = 1
+PIPELINE_VERSION = 2
 
 
 class LyricOptions(BaseModel):
@@ -156,7 +156,8 @@ class LyricsAdapter:
         self.backend_factory = backend_factory or (lambda: WhisperBackend(model_name))
         self.info = ModelInfo(
             id=f"whisper-{model_name}",
-            version=f"{model_name}@{WHISPER_VERSION}",
+            # デコード方法の変更を解析fingerprintへ反映するため、pipeline versionも含める。
+            version=f"{model_name}@{WHISPER_VERSION}+p{PIPELINE_VERSION}",
             role=Role.LYRICS,
             capabilities=["lyric_candidates", "ja", "multilingual", "raw_asr", "coarse_timestamps"],
         )

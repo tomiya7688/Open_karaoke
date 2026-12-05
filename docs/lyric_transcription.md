@@ -64,6 +64,20 @@ not calibrated lyric correctness probabilities. Canonical text/timing confidence
 Low log probability, possible non-speech, compression and repetition are review flags. Genuine
 choruses are not deleted merely because their text repeats. Original ASR responses remain intact.
 
+## デコード
+
+各区間は、まず温度0のビーム探索で書き起こします。結果の圧縮率が2.4を超えた(繰り返しが多い)区間は、
+Whisper標準の次の温度(0.2、0.4、0.6、0.8、1.0)で解き直します。信頼度の低い仮説も残すため、
+対数確率と無音確率のしきい値は無効のままです。
+
+温度0より高い解き直しは乱数を使います。そのため区間ごとに同じ固定シードを設定し、推論後に
+呼び出し元の乱数状態を戻します。シードの設定はCPUと使用中のGPUだけで、他のGPUの乱数は変えません。
+異なるハードウェアや版で同じ出力になることは保証しません。
+
+温度列、しきい値、シードはモデルidentityに記録します。モデルのversionにはpipeline versionを含め、
+楽曲解析のfingerprintがデコード方法の違いを区別できるようにします。各ASR区間は実際に使った温度を
+保持します。最後の温度でも繰り返しが残る区間は、削除せず確認対象の印を付けます。
+
 ## Time, memory and cancellation
 
 Read a job-local byte snapshot and process 28-second ownership intervals, with up to one second
