@@ -22,6 +22,11 @@ WEIGHTS = {
 }
 MODEL_HOST = "https://openaipublic.azureedge.net/main/whisper/models"
 MAX_WEIGHT_BYTES = 4_000_000_000
+# Whisper標準の温度列。圧縮率が高い(繰り返しが多い)区間だけ次の温度で解き直す。
+TEMPERATURES = (0.0, 0.2, 0.4, 0.6, 0.8, 1.0)
+COMPRESSION_RATIO_THRESHOLD = 2.4
+# 温度を上げた解き直しは乱数を使うため、区間ごとに同じシードから始める。
+DECODE_SEED = 0
 
 
 def sha256_file(path: Path, context: AnalysisContext) -> str:
@@ -103,6 +108,11 @@ class WhisperBackend:
             "code_license": "MIT",
             "weights_license": "MIT",
             "runtime_versions": versions,
+            "decoding": {
+                "temperatures": list(TEMPERATURES),
+                "compression_ratio_threshold": COMPRESSION_RATIO_THRESHOLD,
+                "seed": DECODE_SEED,
+            },
         }
 
     def prepare(self, context: AnalysisContext, options: dict) -> None:
@@ -143,25 +153,43 @@ class WhisperBackend:
         context.checkpoint()
 
     def transcribe(self, audio, options: dict) -> dict:
+        """
+        {
+          責務: [1区間を文字起こしし、繰り返しが多い区間はWhisper標準の温度列で解き直す],
+          処理: [1: 準備済みを確認する, 2: 乱数状態を退避して固定シードを設定する,
+            3: 推論し、終了後に乱数状態を戻す],
+          引数: [audio: 16 kHz monoのfloat32配列, options: 言語とdeviceとbeam_size],
+          戻り値: [Whisperの生の応答。区間ごとの温度を含む],
+          エラー: [未準備はmodel_not_ready、推論の失敗はinference_failed]
+        }
+        """
         if self.model is None:
             raise ServiceError("model_not_ready", "Whisper is not ready", 503)
+        import torch
+
         try:
-            # Array input is already mono/16 kHz: no FFmpeg subprocess or network audio I/O.
-            # Keep low-confidence raw hypotheses; the adapter flags them separately.
-            return self.model.transcribe(
-                audio,
-                language=options["language"],
-                task="transcribe",
-                temperature=0.0,
-                beam_size=options["beam_size"],
-                condition_on_previous_text=False,
-                word_timestamps=False,
-                fp16=options["device"] == "cuda",
-                verbose=None,
-                no_speech_threshold=None,
-                logprob_threshold=None,
-                compression_ratio_threshold=None,
-            )
+            devices = [torch.cuda.current_device()] if options["device"] == "cuda" else []
+            with torch.random.fork_rng(devices=devices):
+                # torch.manual_seedは全GPUの乱数を書き換えるため、復元する生成器だけに設定する。
+                torch.default_generator.manual_seed(DECODE_SEED)
+                if devices:
+                    torch.cuda.manual_seed(DECODE_SEED)
+                # Array input is already mono/16 kHz: no FFmpeg subprocess or network audio I/O.
+                # Keep low-confidence raw hypotheses; the adapter flags them separately.
+                return self.model.transcribe(
+                    audio,
+                    language=options["language"],
+                    task="transcribe",
+                    temperature=TEMPERATURES,
+                    beam_size=options["beam_size"],
+                    condition_on_previous_text=False,
+                    word_timestamps=False,
+                    fp16=options["device"] == "cuda",
+                    verbose=None,
+                    no_speech_threshold=None,
+                    logprob_threshold=None,
+                    compression_ratio_threshold=COMPRESSION_RATIO_THRESHOLD,
+                )
         except (RuntimeError, ValueError) as error:
             raise ServiceError("inference_failed", "Whisper transcription failed", 500) from error
 
