@@ -204,7 +204,17 @@ def evaluate(
             if index in scores:
                 scored_rows.append((scores[index], starts[-1]))
                 end_rows.append((scores[index], ends[-1]))
+        song_starts = [(a - units[i]["start_sample"]) / 48 for i, (a, _b) in spans.items()]
+        song_scores = [c["score"] for c in line["characters"] if c.get("score") is not None]
         songs[name] = {
+            # 品質レポートの信号になりうる値(曲ごとのずれと、文字の点数の平均・閾値以上の割合)。
+            "start_median_abs_ms": (
+                statistics.median(abs(v) for v in song_starts) if song_starts else None
+            ),
+            "mean_score": statistics.fmean(song_scores) if song_scores else None,
+            "share_score_ge_0_05": (
+                sum(v >= 0.05 for v in song_scores) / len(song_scores) if song_scores else None
+            ),
             "status": line["status"],
             "flags": line["flags"],
             "chars": len(line["characters"]),
