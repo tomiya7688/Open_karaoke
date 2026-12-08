@@ -24,7 +24,7 @@ cd python && python3 -m open_karaoke_analysis.pjs_reference \
 bash ../scripts/fetch_alignment_model.sh ../datasets/pjs-work
 ```
 
-- 依存: `mido`（自作伴奏の旋律の読込）と `soundfile`。製品の依存（torch、transformers）は既存のものを使う。
+- 依存: `pip install -e "./python[dev,eval]"`（`eval` は自作伴奏の旋律を読む `mido`）。製品の依存（torch、transformers）は既存のものを使う。
 - CPUで動く。GPUが無い環境でも実行できる（測定時は約6分/条件、97曲）。
 - 作業場所（`datasets/pjs-work`）と結果JSONはコミットしない。
 
