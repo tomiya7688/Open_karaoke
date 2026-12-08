@@ -7,6 +7,7 @@
 | プロジェクト概要・正本・守る境界 | [AI_CONTEXT.md](AI_CONTEXT.md) |
 | 実装者向け編集マップ（Issue→設計書・編集対象・禁止する越境・最初のテスト） | [docs/implementation_navigation.md](docs/implementation_navigation.md#issueから編集箇所を選ぶ) |
 | Issueの設計・実装スライスを知る | [docs/design/README.md](docs/design/README.md) → 該当Issueの設計書（`docs/design/issue-<N>-*.md`） |
+| クラウドで1作業（設計→実装→評価→レビュー→PR→マージ、1単位約5000行） | [.claude/skills/open-karaoke-cloud-workflow/SKILL.md](.claude/skills/open-karaoke-cloud-workflow/SKILL.md) |
 | 着手前・PR前に確認する（唯一のチェックリスト） | [docs/implementation_checklist.md](docs/implementation_checklist.md) |
 | pull・ブランチ・PR・CI・自己レビュー・マージの手順 | [docs/collaboration.md](docs/collaboration.md) |
 | 触るsource/testsを絞る | [docs/ai_workflow.md#task-routes](docs/ai_workflow.md#task-routes) |
