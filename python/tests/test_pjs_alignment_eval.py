@@ -48,3 +48,24 @@ def test_position_splits_line_end_before_gap_and_linked() -> None:
     assert _position(units, 0) == "linked"
     assert _position(units, 1) == "before_rest"
     assert _position(units, 2) == "line_end"
+
+
+def test_missing_dependencies_are_named_before_a_long_run(monkeypatch) -> None:
+    """依存が無い時は名前を返し、伴奏を使う時だけ mido を要求する。"""
+    import importlib.util
+
+    from open_karaoke_analysis.pjs_alignment_eval import _missing_dependencies
+
+    present = {"torch", "transformers", "mido"}
+    monkeypatch.setattr(
+        importlib.util,
+        "find_spec",
+        lambda name: object() if name in present else None,
+    )
+    assert _missing_dependencies(accompaniment=False) == []
+    assert _missing_dependencies(accompaniment=True) == []
+    present.discard("mido")
+    assert _missing_dependencies(accompaniment=False) == []
+    assert _missing_dependencies(accompaniment=True) == ["mido"]
+    present.discard("torch")
+    assert _missing_dependencies(accompaniment=False) == ["torch"]
