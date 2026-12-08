@@ -268,6 +268,25 @@ def evaluate(
     }
 
 
+def _missing_dependencies(accompaniment: bool) -> list[str]:
+    """
+    {
+      責務: [評価に必要な任意パッケージのうち、入っていないものの名前を返す]
+      処理: [1: 整列用(torch, transformers)を確認, 2: 伴奏を使う時だけmidoを確認]
+      引数: [accompaniment: 伴奏の合成と混合を使うかどうか]
+      戻り値: [見つからなかったパッケージ名の一覧（空なら全部ある）]
+      副作用: [なし]
+      補足: [import はせず find_spec で確認するので、重いモデルは読み込まない]
+    }
+    """
+    import importlib.util
+
+    required = ["torch", "transformers"]
+    if accompaniment:
+        required.append("mido")
+    return [name for name in required if importlib.util.find_spec(name) is None]
+
+
 def main(argv: list[str] | None = None) -> int:
     """
     {
@@ -315,6 +334,14 @@ def main(argv: list[str] | None = None) -> int:
         if len(source) != 1 or len(target) != 1:
             parser.error(f"--substitute は「1文字=1文字」をカンマ区切りで指定してください: {item}")
         substitute[source] = target
+    missing = _missing_dependencies(accompaniment=arguments.accompaniment_db is not None)
+    if missing:
+        # 依存が無いまま全曲を回すと全曲が dependency_missing になるため、最初に止める。
+        parser.error(
+            "評価に必要なパッケージがありません: "
+            + ", ".join(missing)
+            + '。pip install -e "./python[dev,eval,alignment]" を実行してください'
+        )
     reference = json.loads(arguments.reference.read_text(encoding="utf-8"))["songs"]
     work = arguments.work or Path(tempfile.mkdtemp(prefix="pjs-eval-"))
     work.mkdir(parents=True, exist_ok=True)
