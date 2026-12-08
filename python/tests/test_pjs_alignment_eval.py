@@ -29,3 +29,22 @@ def test_signed_summary_shows_which_direction_the_error_leans():
     result = _signed([-200, -100, 50])
     assert result["share_early"] == 0.667 and result["median_ms"] == -100
     assert _signed([]) == {"n": 0}
+
+
+def test_position_splits_line_end_before_gap_and_linked() -> None:
+    """
+    {
+      責務: [test_position_splits_line_end_before_gap_and_linked: 終了の位置の3分類を確かめる]
+      処理: [1: 間の無い2音節・間のある2音節・最後の音節を作る, 2: 各分類になることを見る]
+    }
+    """
+    from open_karaoke_analysis.pjs_alignment_eval import _position
+
+    units = [
+        {"start_sample": 0, "end_sample": 100},
+        {"start_sample": 100, "end_sample": 200},
+        {"start_sample": 300, "end_sample": 400},
+    ]
+    assert _position(units, 0) == "linked"
+    assert _position(units, 1) == "before_rest"
+    assert _position(units, 2) == "line_end"

@@ -27,6 +27,23 @@ def _quantile(values: list[float], p: float) -> float:
     return values[int((len(values) - 1) * p)]
 
 
+def _position(units: list[dict], index: int) -> str:
+    """
+    {
+      責務: [_position: 文字の終了の位置を、行末・休符の前・次へ続くの3つに分ける]
+      処理: [1: 最後の文字なら行末, 2: 次との間が0より大きければ休符の前, 3: それ以外は続く]
+      引数: [units: 参照の音節列, index: 対象の音節の位置]
+      戻り値: ["line_end" / "before_rest" / "linked"]
+      副作用: [なし]
+      エラー: [なし（範囲外の値は行末として扱う）]
+    }
+    """
+    if index + 1 >= len(units):
+        return "line_end"
+    gap = units[index + 1]["start_sample"] - units[index]["end_sample"]
+    return "before_rest" if gap > 0 else "linked"
+
+
 def _summary(errors: list[float]) -> dict:
     """
     {
@@ -106,6 +123,7 @@ def evaluate(
     product_substitution: bool = False,
     onset_timing: bool = False,
     accompaniment_db: float | None = None,
+    segment_tail_ms: float | None = None,
 ) -> dict:
     """
     {
@@ -136,6 +154,8 @@ def evaluate(
     adapter = AlignmentAdapter()
     songs, starts, ends, scored_rows, end_rows = {}, [], [], [], []
     next_start_errors: list[float] = []
+    # 終了誤差を文字の位置（行末・休符の前・続く）で分けて集める。
+    end_by_position: dict[str, list[float]] = {"line_end": [], "before_rest": [], "linked": []}
     for name in sorted(reference):
         audio, rate = sf.read(corpus / name / f"{name}_song.wav", dtype="float32")
         if accompaniment_db is not None:
@@ -148,7 +168,12 @@ def evaluate(
         # 置換は1文字対1文字なので、音節の文字位置は変わらない。
         text = "".join((substitute or {}).get(c, c) for c in text)
         segment = {
-            "id": "line-1", "text": text, "start_sample": 0, "end_sample": len(audio),
+            "id": "line-1", "text": text, "start_sample": 0,
+            # 既定は曲全体。指定時は最後の音節の終わりから指定ms後で区切る（行末の測定用）。
+            "end_sample": (
+                len(audio) if segment_tail_ms is None
+                else min(len(audio), units[-1]["end_sample"] + int(segment_tail_ms * 48))
+            ),
             "text_confidence": None, "timing_confidence": None, "source": "pjs",
         }  # fmt: skip
         document = {"format_version": 1, "analysis_version": 1, "segments": [segment]}
@@ -201,6 +226,7 @@ def evaluate(
         for index, (a, b) in spans.items():
             starts.append((a - units[index]["start_sample"]) / 48)
             ends.append((b - units[index]["end_sample"]) / 48)
+            end_by_position[_position(units, index)].append(ends[-1])
             if index in scores:
                 scored_rows.append((scores[index], starts[-1]))
                 end_rows.append((scores[index], ends[-1]))
@@ -232,6 +258,7 @@ def evaluate(
             "start": _summary(starts),
             "start_signed": _signed(starts),
             "end_signed": _signed(ends),
+            "end_by_position": {k: _summary(v) for k, v in end_by_position.items()},
             "end_as_next_start": _summary(next_start_errors),
             "end_as_next_start_signed": _signed(next_start_errors),
             "end": _summary(ends),
@@ -275,6 +302,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--substitute", default="", help="語彙外の仮名の置換。例: ぃ=い,ぇ=え,ぉ=お,ぷ=ぶ"
     )
+    parser.add_argument(
+        "--segment-tail-ms",
+        type=float,
+        default=None,
+        help="区間の終わりを参照の最後の音節の後ろ何msにするか（省略時は曲全体）",
+    )
     arguments = parser.parse_args(argv)
     substitute: dict[str, str] = {}
     for item in filter(None, arguments.substitute.split(",")):
@@ -293,6 +326,7 @@ def main(argv: list[str] | None = None) -> int:
         arguments.product_substitution,
         arguments.onset_timing,
         arguments.accompaniment_db,
+        arguments.segment_tail_ms,
     )
     arguments.output.parent.mkdir(parents=True, exist_ok=True)
     arguments.output.write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
