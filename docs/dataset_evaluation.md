@@ -113,6 +113,8 @@ PJS（Koguchi & Takamichi, 2020）は、配布ページとコーパス同梱の 
 
 ### 実モデルでの整列誤差の測定（PJS、1回、条件つき）
 
+再現手順は `.claude/skills/open-karaoke-cloud-workflow/references/evaluation.md` にあります。表は `python -m open_karaoke_analysis.pjs_eval_report` で作ります。
+
 `python -m open_karaoke_analysis.pjs_alignment_eval <展開先> <参照JSON> <出力JSON> --work <作業場所>` で、各曲の仮名の歌詞を1行として `AlignmentAdapter`（`jonatasgrosman/wav2vec2-large-xlsr-53-japanese`、固定リビジョン、重みのSHA-256はコード固定値と一致、CPU、`min_token_score=0.05`）で整列し、音節の開始・終了を参照と比べました。
 
 | 項目 | 結果 |

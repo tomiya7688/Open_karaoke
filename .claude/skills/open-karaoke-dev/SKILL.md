@@ -3,6 +3,8 @@ name: open-karaoke-dev
 description: Open Karaokeで1つのIssue/PRを最小の読込量で進める手順。Issue選定、Eドライブworktree、対象source/testだけの読込、1コマンドのローカル検査、PR、レビュー、マージまで。Open_karaokeで実装・修正・「次を進めて」と言われたら最初に使う。
 ---
 
+> **クラウドでは `open-karaoke-cloud-workflow` skill を使う。** 本skillはWindows（`E:/`）前提の旧手順で、クラウドでは参照しない。
+
 # Open Karaoke 開発の最短手順
 
 目的はトークン節約。**読むものを決めてから読む**。全docs・全Issue・ログ全文は読まない。

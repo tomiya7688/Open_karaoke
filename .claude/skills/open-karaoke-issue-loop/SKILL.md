@@ -3,6 +3,8 @@ name: open-karaoke-issue-loop
 description: Open_karaoke（tomiya7688/Open_karaoke）でIssueを「設計→実装→評価→レビュー→PR→CI→マージ」まで進める手順と、サブエージェントへの短い依頼文テンプレート。worktree作成、ローカルテスト手順、レビュー実行、落とし穴、使用量削減の原則をまとめる。複数Issueを並列に進める時に使う。
 ---
 
+> **クラウドでは `open-karaoke-cloud-workflow` skill を使う。** 本skillはWindows（`E:/`）前提の旧手順で、クラウドでは参照しない。
+
 > **クラウド環境での注意**: 本手順はローカルPC(Windows)向けの `E:/` パスやレビューCLI・共通キューを含みます。クラウドセッションでは、それらのローカル専用手順は使わず、このリポジトリの `AGENTS.md` と `.github/workflows` を正とします。Issueの選択順・設計→実装→検証→PRの流れ・落とし穴の部分のみ参照してください。
 
 # Open_karaoke Issue反復ループ
