@@ -223,10 +223,14 @@ def evaluate(
             )
             if following is not None and gap is not None and 0 <= gap <= 960:
                 next_start_errors.append((following[0] - units[index]["end_sample"]) / 48)
+        # 曲ごとの診断用: 行末の終了誤差(ms)の一覧と、最後の音節から曲末までの長さ(ms)。
+        song_line_end_ms: list[float] = []
         for index, (a, b) in spans.items():
             starts.append((a - units[index]["start_sample"]) / 48)
             ends.append((b - units[index]["end_sample"]) / 48)
             end_by_position[_position(units, index)].append(ends[-1])
+            if _position(units, index) == "line_end":
+                song_line_end_ms.append(round(ends[-1], 1))
             if index in scores:
                 scored_rows.append((scores[index], starts[-1]))
                 end_rows.append((scores[index], ends[-1]))
@@ -245,6 +249,10 @@ def evaluate(
             "flags": line["flags"],
             "chars": len(line["characters"]),
             "aligned_chars": sum(c["status"] == "aligned" for c in line["characters"]),
+            # 行末の終了誤差(ms)と、最後の音節から曲末までの長さ(ms)。
+            # 行末誤差の原因を曲ごとに調べる用。
+            "line_end_end_ms": song_line_end_ms,
+            "tail_ms": round((len(audio) - units[-1]["end_sample"]) / 48, 1),
         }
     scored = [s for s in songs.values() if "chars" in s]
     return {
