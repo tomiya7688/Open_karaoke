@@ -97,8 +97,7 @@ Optional `onset_timing` (default off; dropped from the options when off so artif
 stay byte-identical): every character that received a CTC path is published as
 aligned, regardless of its emission score, and each character's end is extended to
 the next character's start when the gap is at most 1.5 s (`HOLD_MAX_SAMPLES`). A
-longer gap (a rest or breath) is left as the character's own short span, the
-last character of a line keeps its own end, and characters that already touch or
+longer gap (a rest or breath) is left as the character's own short span, the last character of a line keeps its own end (and is trimmed, see below), and characters that already touch or
 overlap are not trimmed (only a positive gap is closed). Rationale (measured on PJS, one singer,
 see `dataset_evaluation.md`): onset times stay close even for low-score characters,
 and CTC spans end early. The extended end is an estimate, not an observed offset.
@@ -106,6 +105,16 @@ Under this option `aligned` no longer implies that every character met
 `min_token_score`; consumers that need that (quality flags) must read the line flag
 `onset_timing` and the per-character `score`. The line gets the flag `onset_timing`; `observed_span` and `score` keep the raw
 values. The joint re-alignment (#108.4b) applies the same rules.
+
+Tail trim (only under `onset_timing`, only the last character of a line in the normal
+alignment path `align_segment`): the end frame of the last character is moved back to just
+after the last frame, counted from the end of its span, where the character's own probability
+or the blank's probability is at least `TAIL_TRIM_MIN_PROBABILITY` (0.05). If no such frame
+exists after the start frame, the end is the start frame plus one frame. Only the end changes;
+the start, the other characters and the score are not changed, and the trim runs before the
+gap extension. The joint re-alignment (#108.4b) does not apply this trim yet, so it is not
+verified there. With the option off, nothing changes. The threshold is a fixed rule, not a
+calibrated timing; its effect is evaluated separately (see `dataset_evaluation.md`).
 
 Reference mapping is bounded monotonic character matching, not phonetic matching.
 The unmodified reference and ASR are preserved along with equal/replace/insert/delete

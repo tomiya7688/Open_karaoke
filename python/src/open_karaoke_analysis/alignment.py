@@ -196,6 +196,51 @@ def segment_emissions(backend, mono):
     return backend.emissions(resample_poly(mono, 1, 3).astype(np.float32))
 
 
+# onset_timing: 行末の文字の終わりを切るための確率の下限。これ未満の出力は「無い」とみなす。
+TAIL_TRIM_MIN_PROBABILITY = 0.05
+
+
+def trim_trailing_span_end(
+    emissions, token_id: int, blank_id: int, end_frame: int, start_frame: int, threshold: float
+) -> int:
+    """
+    {
+      責務: [trim_trailing_span_end: 行末の文字の終わりを、確率の残る最後のフレームまで切り詰める]
+      処理: [
+        1: 終わりの手前のフレームから start_frame+1 まで後ろ向きに見る,
+        2: 文字またはblankの確率が閾値以上の最初のフレームを探す,
+        3: 見つかったらその次のフレームを終わりとする,
+        4: 見つからなければ start_frame+1 を終わりとする
+      ]
+      引数: [
+        emissions: CTCの対数確率(フレーム×クラス),
+        token_id: 文字のクラスid,
+        blank_id: blankのクラスid,
+        end_frame: 現在の終わりフレーム(含まない),
+        start_frame: 文字の開始フレーム,
+        threshold: 確率の下限
+      ]
+      戻り値: [int: 切り詰めた終わりフレーム(start_frame+2 以上、end_frame 以下)]
+      副作用: [なし]
+      補足: [
+        onset_timing の時だけ使う。区切り記号などが末尾で確率1.0を取り、文字とblankが約0のとき、
+        CTCの経路は文字を末尾フレームに置くため、終わりが区間の末端に張り付く。その張り付きを外す
+      ]
+    }
+    """
+    import numpy as np
+
+    probabilities = np.exp(np.asarray(emissions, dtype=np.float64))
+    # 後ろから見て最初に確率のあるフレームで終わりを決める。
+    for frame in range(end_frame - 1, start_frame, -1):
+        if (
+            probabilities[frame, token_id] >= threshold
+            or probabilities[frame, blank_id] >= threshold
+        ):
+            return frame + 1
+    return start_frame + 1
+
+
 def align_segment(
     segment: dict,
     emissions,
@@ -256,10 +301,21 @@ def align_segment(
         if spans is None:
             reason = "no_ctc_path"
         else:
-            for char, span in zip(chars, spans, strict=True):
+            for index, (char, span) in enumerate(zip(chars, spans, strict=True)):
+                end_frame = span.end_frame
+                if options.get("onset_timing") and index == len(chars) - 1:
+                    # onset_timing: 行末の文字だけ、確率の無い末尾フレームを終わりから外す。
+                    end_frame = trim_trailing_span_end(
+                        emissions,
+                        tokens[index],
+                        blank_id,
+                        span.end_frame,
+                        span.start_frame,
+                        TAIL_TRIM_MIN_PROBABILITY,
+                    )
                 start, end = frame_samples(
                     span.start_frame,
-                    span.end_frame,
+                    end_frame,
                     len(emissions),
                     segment["start_sample"],
                     segment["end_sample"],

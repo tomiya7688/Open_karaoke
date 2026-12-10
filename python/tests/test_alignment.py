@@ -7,7 +7,13 @@ import pytest
 import soundfile as sf
 
 from open_karaoke_analysis.adapters import AnalysisCancelled, AnalysisContext
-from open_karaoke_analysis.alignment import AlignmentAdapter, aggregate_units, align_segment
+from open_karaoke_analysis.alignment import (
+    TAIL_TRIM_MIN_PROBABILITY,
+    AlignmentAdapter,
+    aggregate_units,
+    align_segment,
+    trim_trailing_span_end,
+)
 from open_karaoke_analysis.alignment_text import normalized_chars, read_lyrics
 from open_karaoke_analysis.contracts import ServiceError
 from open_karaoke_analysis.ctc_alignment import align_tokens, frame_samples
@@ -282,3 +288,24 @@ def test_nonfinite_extension_json_is_rejected(case):
     (root / "input.json").write_text(text, encoding="utf-8")
     with pytest.raises(ServiceError):
         read_lyrics(context, "input.json")
+
+
+def test_trailing_delimiter_frames_are_trimmed_from_last_character():
+    # 末尾2フレームは区切り記号(4)が確率1.0。文字(1)とblank(0)は約0なので、その手前で切る。
+    values = emission([1, 1, 0, 4, 4], classes=5)
+    assert trim_trailing_span_end(values, 1, 0, 5, 0, TAIL_TRIM_MIN_PROBABILITY) == 3
+
+
+def test_token_mass_at_last_frame_keeps_end():
+    values = emission([0, 1, 1, 0, 1], classes=5)
+    assert trim_trailing_span_end(values, 1, 0, 5, 0, TAIL_TRIM_MIN_PROBABILITY) == 5
+
+
+def test_trim_never_returns_end_at_or_before_start():
+    # 確率の残るフレームが無い場合でも、開始より後の1フレームを残す。
+    values = emission([4, 4, 4, 4], classes=5)
+    end = trim_trailing_span_end(values, 1, 0, 4, 0, TAIL_TRIM_MIN_PROBABILITY)
+    assert end == 1
+    # 1フレームだけの区間でも、開始より後であり区間の終わりを超えない。
+    end = trim_trailing_span_end(values, 1, 0, 3, 2, TAIL_TRIM_MIN_PROBABILITY)
+    assert 2 < end <= 3
