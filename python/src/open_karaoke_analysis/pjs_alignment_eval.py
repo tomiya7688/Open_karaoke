@@ -249,7 +249,8 @@ def evaluate(
             "flags": line["flags"],
             "chars": len(line["characters"]),
             "aligned_chars": sum(c["status"] == "aligned" for c in line["characters"]),
-            # 行末の終了誤差(ms)と、最後の音節から曲末までの長さ(ms)。行末誤差の原因を曲ごとに調べる用。
+            # 行末の終了誤差(ms)と、最後の音節から曲末までの長さ(ms)。
+            # 行末誤差の原因を曲ごとに調べる用。
             "line_end_end_ms": song_line_end_ms,
             "tail_ms": round((len(audio) - units[-1]["end_sample"]) / 48, 1),
         }
