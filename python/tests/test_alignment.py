@@ -7,10 +7,15 @@ import pytest
 import soundfile as sf
 
 from open_karaoke_analysis.adapters import AnalysisCancelled, AnalysisContext
-from open_karaoke_analysis.alignment import AlignmentAdapter, aggregate_units, align_segment
+from open_karaoke_analysis.alignment import (
+    AlignmentAdapter,
+    aggregate_units,
+    align_segment,
+    has_emission_evidence,
+)
 from open_karaoke_analysis.alignment_text import normalized_chars, read_lyrics
 from open_karaoke_analysis.contracts import ServiceError
-from open_karaoke_analysis.ctc_alignment import align_tokens, frame_samples
+from open_karaoke_analysis.ctc_alignment import TokenSpan, align_tokens, frame_samples
 
 
 def emission(path, classes=4):
@@ -183,6 +188,74 @@ def test_low_score_and_oov_not_invented(case):
     )
     assert "out_of_vocabulary" in line["flags"]
     assert all(c["start_sample"] is None for c in line["characters"])
+
+
+def tail_emission(rows, classes=5):
+    # 各フレームの確率(クラス番号→確率)から、正規化したlog確率を作る。指定の無いクラスは約0。
+    values = np.full((len(rows), classes), 1e-9)
+    for frame, probabilities in enumerate(rows):
+        for label, probability in probabilities.items():
+            values[frame, label] = probability
+    values /= values.sum(axis=1, keepdims=True)
+    return np.log(values)
+
+
+def tail_case_options(adapter, onset):
+    return adapter.validate_options({"lyrics_artifact": "input.json", "onset_timing": onset})
+
+
+def test_has_emission_evidence_checks_char_and_blank_in_span():
+    emissions = tail_emission([{0: 0.99}, {1: 0.99}, {4: 1.0}])
+    # 区間[2,3)は「|」だけで、文字(2)もblank(0)も確率が無い。
+    assert not has_emission_evidence(emissions, 2, 0, TokenSpan(2, 3, 0.0), 0.05)
+    # 区間[0,2)にはblankの確率があるので根拠がある。
+    assert has_emission_evidence(emissions, 2, 0, TokenSpan(0, 2, 0.0), 0.05)
+
+
+def test_onset_timing_leaves_tail_without_emission_evidence_unaligned(case):
+    _, context, adapter, original = case
+    segment = original["segments"][0]
+    # 「い」の経路は最終フレームの1つだけに置かれ、その区間で「い」もblankも確率が無い(「|」が1.0)。
+    emissions = tail_emission([{0: 0.99}, {1: 0.99}, {0: 0.99}, {4: 1.0}])
+    vocabulary = {"あ": 1, "い": 2}
+    line = align_segment(
+        segment, emissions, vocabulary, 0, tail_case_options(adapter, True), context
+    )
+    head, tail = line["characters"]
+    assert head["status"] == "aligned" and head["start_sample"] is not None
+    assert tail["status"] == "unaligned"
+    assert tail["start_sample"] is None and tail["end_sample"] is None
+    assert "observed_span" not in tail
+    assert line["status"] == "unaligned"
+    assert line["words"][-1]["start_sample"] is None
+
+
+def test_default_keeps_tail_observed_span_without_emission_evidence(case):
+    _, context, adapter, original = case
+    segment = original["segments"][0]
+    emissions = tail_emission([{0: 0.99}, {1: 0.99}, {0: 0.99}, {4: 1.0}])
+    line = align_segment(
+        segment, emissions, {"あ": 1, "い": 2}, 0, tail_case_options(adapter, False), context
+    )
+    tail = line["characters"][1]
+    # onset_timing OFFでは従来どおり観測区間を残す(低スコアの扱いも従来どおり)。
+    assert tail["observed_span"] is not None
+    assert tail["status"] == "unaligned"
+    assert tail["reason"] == "low_acoustic_score"
+    assert "onset_timing" not in line["flags"]
+
+
+def test_onset_timing_keeps_tail_with_emission_evidence(case):
+    _, context, adapter, original = case
+    segment = original["segments"][0]
+    emissions = tail_emission([{0: 0.99}, {1: 0.99}, {0: 0.99}, {2: 0.99}])
+    line = align_segment(
+        segment, emissions, {"あ": 1, "い": 2}, 0, tail_case_options(adapter, True), context
+    )
+    tail = line["characters"][1]
+    assert tail["status"] == "aligned"
+    assert tail["start_sample"] is not None and tail["end_sample"] is not None
+    assert line["status"] == "aligned"
 
 
 @pytest.mark.parametrize(

@@ -1,6 +1,7 @@
 """Non-destructive lyric alignment and imported-reference timelines (Issue #8)."""
 
 import hashlib
+import math
 import re
 import tempfile
 from pathlib import Path
@@ -81,6 +82,40 @@ def token_char(char: str, vocabulary: dict, substitute: bool) -> tuple[str, bool
 # onset_timing: 次の出だしまでの隙間がこれ以下なら、終了を次の出だしまで延ばす(48 kHz sample)。
 HOLD_MAX_SAMPLES = 3 * RATE // 2
 
+# onset_timing: 末尾の文字に発声の根拠があるとみなす確率の下限(文字かblank)。
+TAIL_TRIM_MIN_PROBABILITY = 0.05
+
+
+def has_emission_evidence(emissions, token_id: int, blank_id: int, span, threshold: float) -> bool:
+    """
+    {
+      責務: [has_emission_evidence: 文字のCTC区間に、発声の根拠があるかを判定する]
+      処理: [
+        1: 区間の各フレームで、文字とblankのlog確率をexpで確率に戻す,
+        2: どちらかが閾値以上のフレームが1つでもあればTrueを返す
+      ]
+      引数: [
+        emissions: フレーム×クラスのCTC log確率,
+        token_id: 文字のクラス番号,
+        blank_id: blankのクラス番号,
+        span: 文字のCTC区間(start_frame/end_frame、end_frameは含まない),
+        threshold: 確率の下限
+      ]
+      戻り値: [区間内に根拠があればTrue、無ければFalse]
+      副作用: [なし]
+      補足: [
+        CTCの経路が取れても、区間の全フレームで文字もblankも低確率なら、
+        その時刻は音からの裏付けが無い推定とみなす
+      ]
+    }
+    """
+    for frame in range(span.start_frame, span.end_frame):
+        if math.exp(emissions[frame, token_id]) >= threshold:
+            return True
+        if math.exp(emissions[frame, blank_id]) >= threshold:
+            return True
+    return False
+
 
 def extend_to_next_onset(rows: list[dict]) -> None:
     """
@@ -97,10 +132,14 @@ def extend_to_next_onset(rows: list[dict]) -> None:
       補足: [
         CTCは文字を出だし付近の短い区間に置くので、終了が実際より早く出るための補正。
         休符の前の最後の文字は延ばさない。延ばした値は推定で、実際の発声の終わりとは限らない
+        時刻を出さない(未整列の)文字は隙間を測らず、延ばさない
       ]
     }
     """
     for row, following in zip(rows, rows[1:], strict=False):
+        # 時刻を出さない文字(未整列)は隙間を測れないので、延ばさずに次へ進む。
+        if row["end_sample"] is None or following["start_sample"] is None:
+            continue
         gap = following["start_sample"] - row["end_sample"]
         if 0 < gap <= HOLD_MAX_SAMPLES:
             row["end_sample"] = following["start_sample"]
@@ -256,7 +295,22 @@ def align_segment(
         if spans is None:
             reason = "no_ctc_path"
         else:
-            for char, span in zip(chars, spans, strict=True):
+            for index, (char, span) in enumerate(zip(chars, spans, strict=True)):
+                # onset_timing: 末尾1フレームで根拠が無い文字は、時刻を出さず未整列にする。
+                if (
+                    options.get("onset_timing")
+                    and index == len(chars) - 1
+                    and span.end_frame - span.start_frame == 1
+                    and span.end_frame == len(emissions)
+                    and not has_emission_evidence(
+                        emissions,
+                        tokens[index],
+                        blank_id,
+                        span,
+                        TAIL_TRIM_MIN_PROBABILITY,
+                    )
+                ):
+                    continue
                 start, end = frame_samples(
                     span.start_frame,
                     span.end_frame,
