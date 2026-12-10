@@ -106,6 +106,7 @@ Under this option `aligned` no longer implies that every character met
 `min_token_score`; consumers that need that (quality flags) must read the line flag
 `onset_timing` and the per-character `score`. The line gets the flag `onset_timing`; `observed_span` and `score` keep the raw
 values. The joint re-alignment (#108.4b) applies the same rules.
+Under `onset_timing`, the last character of a line is left unaligned (no time published) when its CTC span is a single frame at the segment end and no frame of that span has probability >= 0.05 for the character or the blank; with the option off this rule does not apply and the output is unchanged.
 
 Reference mapping is bounded monotonic character matching, not phonetic matching.
 The unmodified reference and ASR are preserved along with equal/replace/insert/delete
