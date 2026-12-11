@@ -26,3 +26,13 @@
 - **作業開始・完了**: skill `start-finish-checklist`（設計書・リンク・整形・テスト・worktree・個人情報の確認）を使う。整形は `.claude/cloud-rules/FORMAT_RULES.md`、検査は `python3 tools/check_docs.py` と `python3 tools/check_links.py`、文脈が約150kを超えたら `.claude/cloud-rules/HANDOFF.md`。
 - **除外（クラウドでは適用しない）**: Eドライブのworktree規則、共通キュー、学習キュー、Codex経由のWeb調査、複数AIレビューの起動手順（これらはローカル環境の仕組み）。
 <!-- /tomiya-common-rules -->
+
+## サブエージェントのモデル配分
+<!-- model-tier -->
+
+- この節は、担当の使い分けに関する他の記述より優先する。
+- haiku（`implementer`、基本）: 通常の実装・レビュー・調査。ファイル数が多いだけの作業も haiku。
+- sonnet（`implementer-sonnet`）: 複雑な設計や判断。haiku が同じ作業で2回失敗した場合。
+- opus（`implementer-opus`）: 特に専門的な作業や特に複雑な設計。
+- 使用量を抑える: 実装以外は直接の1〜2回の操作で済むならサブエージェントを起動しない。同じ調査を重ねて頼まない。依頼文は対象と返答の上限を絞る。
+- このプロジェクトの基準: 標準。呼び出し回数の目安 haiku 80 / sonnet 18 / opus 2。通常の実装・レビュー・調査は haiku、複雑な設計や判断は sonnet、特に専門的な作業や特に複雑な設計だけ opus。
