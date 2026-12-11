@@ -19,7 +19,8 @@
 - **レビュー（クラウド）**: PR前に skill `cloud-review`（組み込み `/code-review` → agent `code-reviewer` → PR後のCodeRabbit結果確認）を実行し、証跡表をPRコメントに書く。Copilotへの依頼は停止方針。ローカルの複数AIレビュー起動口は使わない。
 - **探索（クラウド）**: CodeGraph が無い環境では rg（Grep/Glob）と Explore で探索し、必要な範囲だけ Read する。
 - **実装（クラウド）**: 実装は subagent-driven で行う。メインは設計・指示・統合・検証に集中し、ファイルを多く書く作業は実装用のサブエージェントに任せる。長い会話で書くと忘却が起きやすいため。 サブエージェントの model は必ず明示する。基本は haiku、設計判断や難しい実装・レビューは sonnet、最も難しい判断は opus。model を省いた Agent 呼出しは `.claude/hooks/subagent_cloud.py`（PreToolUse）が拒否する。毎ターンの指示も同じフックが出す。
-- **重い調査**: 広範囲の探索・長いログや差分の読み取りはサブエージェント（`search`・`grep`・`docs`）に任せ、結論だけ受け取る。
+- **重い調査**: 広範囲の探索・長いログや差分の読み取りは読み取り専用のサブエージェント（`search`・`grep`・`docs`）に任せ、結論だけ受け取る（実装は次の項の担当）。
+- **実装はサブエージェント**: ソースコードの作成・変更は1行でも、`implementer`（haiku、基本）、`implementer-sonnet`（複数ファイル・込み入った不具合）、`implementer-opus`（設計をまたぐ難所。指定を許可済み）に、対象ファイル・変更内容・検証コマンドを渡して行う。主担当は調査・設計・依頼文・結果の確認・commit/PR を受け持ち、文書・データは直接編集してよい。汎用エージェントは `model` を指定する（基本 haiku）。`.claude/hooks/delegate_impl.py` が違反を拒否する。シェル等でソースを書いて回り込まない。
 - **学習・重い推論**: GPUを最大限使う。メモリ不足はまずオフロード（fp16/bf16・勾配累積・勾配チェックポイント・CPU/NVMeオフロード）で解決し、CPU実行はGPUが使えない時のフォールバックに限る。
 - **共有キュー**: クラウドに共有キューは無い。同時に複数の重い学習・推論を起動せず、1件ずつ順に実行する。
 - **作業開始・完了**: skill `start-finish-checklist`（設計書・リンク・整形・テスト・worktree・個人情報の確認）を使う。整形は `.claude/cloud-rules/FORMAT_RULES.md`、検査は `python3 tools/check_docs.py` と `python3 tools/check_links.py`、文脈が約150kを超えたら `.claude/cloud-rules/HANDOFF.md`。
