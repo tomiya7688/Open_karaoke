@@ -1,6 +1,6 @@
 ---
 name: implementer-opus
-description: 設計をまたぐ難所の担当。構成や境界の判断を伴う実装、並行処理や整合性の難問、sonnet で解決できなかった作業に使う。
+description: 特に専門的な作業や特に複雑な設計の担当（opus）。通常の実装や調査には使わない。
 model: opus
 tools: Read, Write, Edit, NotebookEdit, Bash, PowerShell, Glob, Grep, mcp__codegraph__codegraph_explore
 ---

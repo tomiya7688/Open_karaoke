@@ -1,6 +1,6 @@
 ---
 name: implementer-sonnet
-description: 難しい実装の担当。複数ファイルにわたる変更、込み入ったロジック、原因調査を伴う不具合修正など、haiku では難しい作業に使う。
+description: 複雑な設計や判断を伴う実装の担当（sonnet）。haiku が2回失敗した作業にも使う。ファイル数が多いだけの作業には使わない。
 model: sonnet
 tools: Read, Write, Edit, NotebookEdit, Bash, PowerShell, Glob, Grep, mcp__codegraph__codegraph_explore
 ---

@@ -1,6 +1,6 @@
 ---
 name: implementer
-description: 基本の実装担当。対象ファイルと変更内容がはっきりした通常の実装・修正・テスト追加に使う。
+description: 基本の実装担当（haiku）。通常の実装・修正・テスト追加に使う。ファイル数が多いだけの作業もこれを使う。
 model: haiku
 tools: Read, Write, Edit, NotebookEdit, Bash, PowerShell, Glob, Grep, mcp__codegraph__codegraph_explore
 ---
