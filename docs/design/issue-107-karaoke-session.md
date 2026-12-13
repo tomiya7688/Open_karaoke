@@ -33,6 +33,7 @@
 | 107.1 | 純粋な状態機械・registry・イベントログ・加点ledger（`core/src/karaoke_session.rs`） | - | **実装** |
 | 107.2 | 認証付きtransport API（状態取得・play/pause/seek/stop・上限付きSSE）を状態機械へ配線。デバイス無し（`core/src/karaoke_session_api.rs`） | 107.1 | **実装** |
 | 107.3 | `KaraokeSessionController`: 曲の読取(`SongSource`)、device lease(`DeviceLeaseProvider`)、準備(preparing→ready)、stream error→`interrupt`、復旧。抽象とfakeでの合成のみ(`core/src/karaoke_controller.rs`)。実SongLibrary配線・実device lease・CPAL/worker組成は**後続**(下記) | #12 #13 | **合成を実装** |
+| 107.3b | 実接続スライス: 実`SongLibrary`の検証(`LibrarySongSource`)、既定出力デバイスの排他貸出(`AudioDeviceLeaseProvider`)、状態→再生制御の橋渡しと定期駆動、`POST /karaoke-sessions`、本番組み立て(`core/src/karaoke_runtime.rs`)。マイク採点・出力デバイス選択は含めない | 107.3 | **実装(mock出力のみで検証)** |
 | 107.4 | output presentation timestamp（`ClockSession`のanchor/遅延品質）をpresented報告へ接続、`clock_quality` | #40 | **実装（合成のみ）** |
 | 107.5 | C# client契約（`CoreApiClient`の`GET karaoke-sessions/current`・コマンド送信と、`PlaybackFollower`の一定間隔ポーリング・古いrevision/epochの破棄。#16.2で実装、mock Coreのみ。テスト: `gui/OpenKaraoke.Client.Tests/PlaybackFollowerTests.cs`）は実装済み。SSE上限・購読数の実測（SSEの購読はClient未使用）は未 | #41 #36 | **client実装・実測は未** |
 | 107.6 | リアルタイム音程・採点の接続（credit ledgerを利用）。`LiveScorer`（`core/src/live_scoring.rs`）が、mic PCM→YIN→整数sampleの時刻写像（旧epochは除外・曲開始前はPreRoll）→採点timeline（同じslotは最新優先で1結果）→加点台帳`CreditSink`（`RegistryCredit`）を束ねる。結果は資格で`Finality`を分け、練習・格下げ（seek等）は`provisional`、連続の通しだけ`final`。デバイス無し・合成正弦波のみ（`core/tests/live_scoring.rs`）。音声callbackからは呼ばず、bounded ringを読むworkerが呼ぶ前提。`LiveScorer::pump`が`MicrophoneSource`（実体は`AudioIo`の`read_microphone_timestamped`）を上限付きで読み、採点・加点まで進める。加点は`HostCredit`（`KaraokeSessionHost::credit`経由）でController配下のセッションへ入り、中断後は拒否される。`LiveWorker`（`core/src/live_worker.rs`）がscorerを所有するthreadでtickごとに`pump`し、時計・出所の差し替え（`rebind`、seek/復旧後はepochを進めた時計）と結果取得（`finish`）はchannelの指示で行うため、時計の共有lockは持たない。失敗しても読んだ分の集計と推定器の時系列は欠かさず（`pump_into`）、直近の失敗は`WorkerStats.last_error`へ残して成功で消し、`finish`の前にringの残りを1 tick分取り込み、dropで停止・join（実マイク・CPALは未接続、fake源のみ） | #14 | **実装（合成のみ）** |
@@ -130,7 +131,36 @@ seekは `s < duration_samples` のみ（`out_of_range`）。内部イベント: 
 | T9 | 再起動で旧Sessionを復活させない(AC8) | `t9_restart_does_not_resurrect_the_old_session` |
 | T10 | stop後のreconcileで返却 | `t10_reconcile_releases_the_lease_after_a_client_stop` |
 
-後続(未実装): 実 SongLibrary 検証、実 device lease、MusicDecode/CaptureDispatcher/PlaybackMix worker 組成、CPAL stream error の実検出、Controllerのバックグラウンド駆動(reconcileの定期呼出し)。実機品質は未測定。
+後続(未実装): MusicDecode/CaptureDispatcher/PlaybackMix worker 組成、CPAL stream error の実機での検出確認。実機品質は未測定。実 SongLibrary 検証・実 device lease・定期駆動は107.3bで実装した。
+
+## 107.3b 実接続（実装済み・mock出力のみで検証）
+場所: `core/src/karaoke_runtime.rs`(新規)、`karaoke_controller.rs`、`karaoke_session_api.rs`、`lib.rs`、`main.rs`、`song_library/mod.rs`。テスト: `core/tests/karaoke_runtime.rs`(R1-R9)、`core/tests/karaoke_session_api.rs`(R-API1-5)。
+
+範囲(決定済み): 出力は**既定デバイスのみ**(選択UIは#110)。マイクは開いても読まず、**採点・capture anchorは配線しない**(実機ゲートまで。下記「未確定」のとおり)。GUI(C#)は対象外。
+
+- 追加API: `POST /karaoke-sessions`、本文`{"song_id": <UUID>}`(未知の項目は422)。Controllerの`start`(select_song→prepare)を別threadで実行し、成功は**201**とsnapshot(ready)。デバイスを借りられない時は201でsnapshotが`failed`(`error_code=device_unavailable`)。曲が読めない・伴奏が不正は404(`song_unavailable`)、非終端のセッションが残っていれば409(`session_busy`)、Controller未設定は503(`karaoke_unavailable`)。認証・Origin・API版の検査は既存と同じ層(`api_guard`と実行ファイルの`CoreSession`)。採点モードは全曲採点で固定。
+- `LibrarySongSource`: `SongLibrary::accompaniment`(公開済みbundleの検証・リンク拒否・通常ファイル確認)で伴奏を解決し、WAVヘッダ(48kHz stereo float32)と曲長がメタデータと一致することを確認する。不一致・欠落はセッションを作る前に拒否する。
+- `AudioDeviceLeaseProvider`: `busy`フラグで同時1セッションに限る(占有中は`device_busy`→準備が`failed`)。`PlaybackDeviceOpener`で出力を開く。本番の`CpalOutputOpener`は、CPALの`Stream`が`Send`でないため**専用threadがstreamを所有**し、play/pauseを要求channelで受ける(dropで解放・join)。Windows以外(`virtual-audio`なし)ではopenが診断付きで失敗し、準備は`failed`になる。
+- 再生制御の橋渡し(`DeviceLease::sync_playback`): セッションsnapshotから毎回導く。`playing`で`transport_epoch`が変わった時(再生開始・seek・再開)に、旧`WavFeeder`を止め、`AudioIo`のclock世代を1進めて旧PCMを捨てさせ、`WavFeeder::start_at`でsnapshotの位置から新世代のPCMを送り直してから`play`する。`ready`/`paused`は`halt`(feeder停止+stream pause)。再開は常にセッションが持つ位置からで、pause時に未報告だった最大1周期分(既定20ms)が再送される。
+- 提示位置: 現clock世代の`playback_timestamp`の`song_sample + 1`を`report_presented`で報告する(曲末で曲長に一致してfinishedになる)。可聴遅延の補正はせず`clock_quality`は`unknown`のまま(実機未測定)。
+- 異常: 出力stream errorフラグは`output_stream_error`、feederの読込失敗は`accompaniment_read_failed`、伴奏の欠落・形式不一致は`accompaniment_unavailable`、clock世代の更新失敗は`clock_epoch_rejected`で、いずれもControllerが`interrupt`して貸出を返す(自動復旧・自動再生なし)。
+- 定期駆動: `KaraokeSessionController::pump`(状態の反映・異常検出・提示位置の報告・貸出の返却)を`KaraokePump`が20ms周期で呼ぶ(`main.rs`で起動、終了時に停止)。クライアントのstop・曲末・stream errorによる貸出返却もここで行う。
+- 拡張点: `DeviceLease::sync_playback`(既定は何もしない。fakeは無変更)、`KaraokeSessionController::host`/`pump`、`AppState::with_karaoke_controller`(Controllerのhostを採用するので読取・コマンド・作成は同じ状態を見る。`with_core_instance_id`の後に呼ぶ)。
+
+| # | 条件 | テスト |
+|---|---|---|
+| R1 | 作成→play→提示位置が進む→stop→貸出返却・次の作成が可 | `r1_create_play_advance_stop_returns_the_lease` |
+| R2 | 曲末でfinished・貸出返却 | `r2_playing_to_the_end_finishes_and_returns_the_lease` |
+| R3 | pauseで出力停止・位置固定、再開で進む | `r3_pause_halts_the_output_and_resume_continues` |
+| R4 | seekでfeeder・clock世代を置き直す | `r4_seek_replaces_the_feeder_at_the_new_position` |
+| R5 | 曲欠落はセッションを作らずデバイスも開かない | `r5_missing_song_creates_no_session_and_opens_no_device` |
+| R6 | 伴奏の欠落・形式不正は作成前に拒否 | `r6_missing_or_invalid_accompaniment_is_rejected_before_a_session_exists` |
+| R7 | デバイス占有でfailed(device_unavailable)、開放後は可 | `r7_a_leased_device_fails_the_second_session` |
+| R8 | デバイスを開けないとfailed | `r8_unopenable_device_fails_the_session` |
+| R9 | stream error→interrupted・返却、復旧しても自動再生なし | `r9_stream_error_interrupts_and_recovery_does_not_autoplay` |
+| R-API1-5 | 作成201・二重作成409・不正本文422・未知曲404・未設定503・guard内 | `create_route_*`(`core/tests/karaoke_session_api.rs`) |
+
+未確認: 実デバイス(WASAPI)での再生・音切れ・実機の提示timestamp、`CpalOutputOpener`の実機動作(Windows)、実マイクを開く副作用(`AudioDeviceStreams::open`は既定入力も開くが、開始も読取もしない)、長時間再生でのfeederの追従。テストの出力はmockで、`AudioIo::render_mock`でcallbackを模擬している。
 
 ## 107.4 提示timestampとclock_quality（実装済み・合成のみ）
 場所: `core/src/karaoke_session.rs`、テスト: `core/tests/karaoke_session_clock.rs`。既存公開APIは追加のみ（`ClockQuality`、`PresentedStreamSample`、`SessionSnapshot::clock_quality`、`KaraokeError::ClockRejected`、`report_presented_from_clock`（session/registry/host））。既存`report_presented`は品質`unknown`で動作不変。

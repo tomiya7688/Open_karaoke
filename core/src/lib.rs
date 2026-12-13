@@ -12,6 +12,7 @@ pub mod audio_wav;
 pub mod ffmpeg_bundle;
 pub mod inference_policy;
 pub mod karaoke_controller;
+pub mod karaoke_runtime;
 pub mod karaoke_session;
 pub mod karaoke_session_api;
 pub mod live_scoring;
@@ -88,6 +89,8 @@ pub struct AppState {
     mixer: mixer_control::MixerControl,
     media_tools: Option<ffmpeg_bundle::MediaTools>,
     karaoke: karaoke_session_api::KaraokeSessionHost,
+    /// 歌唱セッションの作成・準備を行うController。未設定なら`POST /karaoke-sessions`は503。
+    karaoke_controller: Option<Arc<karaoke_controller::KaraokeSessionController>>,
     inference: InferencePolicy,
     /// 重いJobの同時実行枠。`None`は無制限(既定、現行挙動)。
     heavy_slots: Option<Arc<Semaphore>>,
@@ -121,6 +124,7 @@ impl Default for AppState {
             mixer: mixer_control::MixerControl::default(),
             media_tools: None,
             karaoke: karaoke_session_api::KaraokeSessionHost::new(Uuid::new_v4()),
+            karaoke_controller: None,
             inference: InferencePolicy {
                 defer_while_playing: true,
                 defer_max_wait: DEFAULT_DEFER_MAX_WAIT,
@@ -315,7 +319,37 @@ impl AppState {
     #[must_use]
     pub fn with_core_instance_id(mut self, core_instance_id: Uuid) -> Self {
         self.karaoke = karaoke_session_api::KaraokeSessionHost::new(core_instance_id);
+        // 旧世代のhostに結びついたControllerは使えないので外す(必要なら作り直して再設定する)。
+        self.karaoke_controller = None;
         self
+    }
+
+    /// {
+    ///   責務: [`with_karaoke_controller`: 歌唱セッションの作成口を有効にするControllerを設定する]
+    ///   処理: [1: Controllerが状態を変えるhostをAppStateのhostとして採用する(読取・コマンドと同じ状態を見るため) 2: Controllerを保持する]
+    ///   引数: [controller: 本番組み立てのController]
+    ///   戻り値: [Controllerを反映した`AppState`]
+    ///   補足: [`with_core_instance_id`の後に呼ぶ。後から世代IDを変えるとControllerは外れる]
+    /// }
+    #[must_use]
+    pub fn with_karaoke_controller(
+        mut self,
+        controller: Arc<karaoke_controller::KaraokeSessionController>,
+    ) -> Self {
+        self.karaoke = controller.host();
+        self.karaoke_controller = Some(controller);
+        self
+    }
+
+    /// {
+    ///   責務: [`karaoke_controller`: 設定済みの歌唱セッションControllerを返す]
+    ///   処理: [1: 保持しているArcをcloneする]
+    ///   引数: []
+    ///   戻り値: [`Option<Arc<KaraokeSessionController>>`: 未設定ならNone]
+    /// }
+    #[must_use]
+    pub fn karaoke_controller(&self) -> Option<Arc<karaoke_controller::KaraokeSessionController>> {
+        self.karaoke_controller.clone()
     }
 
     /// { 戻り値: 歌唱セッションhost。Controllerが作成・準備完了・提示位置・中断を報告する入口(クライアントAPIにはこれらが無い)。 }

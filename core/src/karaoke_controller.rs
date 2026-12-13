@@ -59,6 +59,7 @@ pub struct PlaybackReport {
 
 /// {
 ///   責務: [`DeviceLease`: 音声デバイスの排他貸出。dropで返却される]
+///   フィールド: [なし(実装型が持つ)]
 ///   補足: [実デバイスの貸出だけが`sync_playback`で再生を制御する。既定実装は何もしないので、fakeはそのまま使える]
 /// }
 pub trait DeviceLease: Send {
@@ -344,6 +345,8 @@ impl KaraokeSessionController {
 
     /// {
     ///   責務: [`host`: このControllerが状態を変えるhostを返す(AppStateが同じhostを共有するため)]
+    ///   処理: [1: 内部hostをcloneする]
+    ///   引数: []
     ///   戻り値: [`KaraokeSessionHost`: 内部registryを共有するclone]
     /// }
     #[must_use]
@@ -353,6 +356,7 @@ impl KaraokeSessionController {
 
     /// {
     ///   責務: [`pump`: 保持中の貸出を1周期駆動し、状態機械の再生状態をデバイスへ反映して提示位置・異常を報告する]
+    ///   引数: []
     ///   処理: [1: 持ち主の状態を読み、稼働中でなければ貸出を返す 2: `sync_playback`で出力を状態へ合わせる 3: 異常ならinterruptして貸出を返す 4: 提示位置を報告する(終端なら貸出を返す)]
     ///   戻り値: [`bool`: 貸出を保持しているか(返却した周期はfalse)]
     ///   副作用: [hostへinterrupt/presentedを報告する。自動復旧・自動再生はしない]
