@@ -203,6 +203,15 @@ public interface ICoreApi
     Task<KaraokeCommandResult> SendKaraokeCommandAsync(Guid sessionId, KaraokeCommandRequest request, CancellationToken cancellationToken = default) =>
         throw new NotSupportedException();
 
+    /// {
+    ///   責務: [CreateKaraokeSessionAsync: 曲を指定して歌唱セッションを作る(POST /karaoke-sessions)]
+    ///   引数: [songId: 歌う曲のID, cancellationToken: 中断]
+    ///   戻り値: [作成後の状態(readyか、デバイスを借りられなかったfailed)]
+    ///   エラー: [CoreApiException: 404曲/伴奏なし・409別セッション稼働中・422不正な本文・503Controller未設定]
+    /// }
+    Task<KaraokeSessionSnapshot> CreateKaraokeSessionAsync(Guid songId, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException();
+
     Task<JobSnapshot> CreateJobAsync(CreateJobRequest job, CancellationToken cancellationToken = default);
     Task<JobSnapshot> GetJobAsync(Guid id, CancellationToken cancellationToken = default);
     Task<JobSnapshot> CancelJobAsync(Guid id, CancellationToken cancellationToken = default);
@@ -410,6 +419,26 @@ public sealed class CoreApiClient : ICoreApi, IDisposable
             result.Snapshot.Validate().SessionId != sessionId)
             throw new InvalidDataException("Invalid Core karaoke command result.");
         return result;
+    }
+
+    /// {
+    ///   責務: [CreateKaraokeSessionAsync: 曲を指定して歌唱セッションを作る]
+    ///   処理: [
+    ///     1: 空の曲IDを送る前に拒否する,
+    ///     2: POST karaoke-sessionsへsong_idだけを送る,
+    ///     3: 応答の契約と曲IDの一致を確認する(failedの状態も201の正常応答として返す)
+    ///   ]
+    ///   引数: [songId: 歌う曲のID, cancellationToken: 中断]
+    ///   戻り値: [作成後の状態]
+    ///   エラー: [ArgumentException: 曲IDが空, InvalidDataException: 契約外・別の曲の応答, CoreApiException: 404/409/422/503などCoreが拒否した]
+    /// }
+    public async Task<KaraokeSessionSnapshot> CreateKaraokeSessionAsync(Guid songId, CancellationToken cancellationToken = default)
+    {
+        if (songId == Guid.Empty) throw new ArgumentException("Empty song ID.", nameof(songId));
+        var snapshot = (await SendAsync<KaraokeSessionSnapshot>(
+            HttpMethod.Post, "karaoke-sessions", new CreateKaraokeSessionRequest(songId), cancellationToken).ConfigureAwait(false)).Validate();
+        if (snapshot.SongId != songId) throw new InvalidDataException("Core created a session for another song.");
+        return snapshot;
     }
 
     private static Dictionary<string, string> ValidSelection(ModelSelectionResponse value)

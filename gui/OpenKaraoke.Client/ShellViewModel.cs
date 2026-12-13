@@ -1,3 +1,4 @@
+using System.Net;
 using System.ComponentModel;
 
 namespace OpenKaraoke.Client;
@@ -31,6 +32,7 @@ public sealed class ShellViewModel : INotifyPropertyChanged, IAsyncDisposable
     private bool _songsLoaded;
     private bool _songsTruncated;
     private bool _songBusy;
+    private bool _singing;
     private bool _modelBusy;
     private IReadOnlyList<(string Id, string Role)> _builtins = [];
     private IReadOnlyList<ModelPackageItem> _packages = [];
@@ -595,6 +597,82 @@ public sealed class ShellViewModel : INotifyPropertyChanged, IAsyncDisposable
         }
     }
 
+    /// <summary>選択中の曲で歌唱セッションを作れるか。</summary>
+    public bool CanSing => CanLoadSong && !_singing;
+
+    /// {
+    ///   責務: [SingSelectedSongAsync: 選択中の曲で歌唱セッションを作り、追従を始める]
+    ///   処理: [
+    ///     1: 作成中・未接続・曲未選択なら何もしない,
+    ///     2: CoreへPOST karaoke-sessionsを送る,
+    ///     3: 切断や別操作で古くなっていなければPlaybackFollowerへ状態を渡す,
+    ///     4: failedの状態は追従しつつエラー文言を出す,
+    ///     5: 404/409/422/503などはHTTP状態ごとの文言にする(例外は握りつぶさずエラー表示へ)
+    ///   ]
+    ///   引数: []
+    ///   戻り値: []
+    ///   副作用: [Playbackの状態とErrorを更新する]
+    /// }
+    public async Task SingSelectedSongAsync()
+    {
+        if (!CanSing || _connection is null || _lifetime is null || _selectedSong is null) return;
+        var connection = _connection;
+        var epoch = _epoch;
+        var token = _lifetime.Token;
+        var id = _selectedSong.SongId;
+        _singing = true;
+        _error = "";
+        Changed();
+        try
+        {
+            var snapshot = await connection.Api.CreateKaraokeSessionAsync(id, token);
+            if (epoch != _epoch) return;
+            Playback.Adopt(snapshot);
+            if (snapshot.State == "failed") _error = SingFailureText(snapshot.ErrorCode);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (CoreApiException error)
+        {
+            if (epoch == _epoch) _error = SingHttpText(error.StatusCode);
+        }
+        catch (Exception error)
+        {
+            if (epoch == _epoch) _error = $"歌唱セッションを作れません: {error.Message}";
+        }
+        finally
+        {
+            if (epoch == _epoch) { _singing = false; Changed(); }
+        }
+    }
+
+    /// {
+    ///   責務: [SingFailureText: 作成直後のfailed状態の理由を利用者向けの文にする]
+    ///   処理: [1: エラーコードごとの文を返す]
+    ///   引数: [errorCode: Coreのエラーコード]
+    ///   戻り値: [表示文]
+    /// }
+    private static string SingFailureText(string? errorCode) => errorCode switch
+    {
+        "device_unavailable" => "歌唱セッションを開始できません: 出力デバイスを借りられません(他のアプリが使用中の可能性があります)",
+        { Length: > 0 } code => $"歌唱セッションを開始できません({code})",
+        _ => "歌唱セッションを開始できません",
+    };
+
+    /// {
+    ///   責務: [SingHttpText: 作成が拒否されたHTTP状態を利用者向けの文にする]
+    ///   処理: [1: HTTP状態ごとの文を返す]
+    ///   引数: [status: Coreが返した状態]
+    ///   戻り値: [表示文]
+    /// }
+    private static string SingHttpText(HttpStatusCode status) => status switch
+    {
+        HttpStatusCode.NotFound => "歌唱セッションを作れません: 曲または伴奏を利用できません",
+        HttpStatusCode.Conflict => "歌唱セッションを作れません: 別の歌唱セッションが稼働中です。先に停止してください",
+        HttpStatusCode.ServiceUnavailable => "歌唱セッションを作れません: Coreの音声制御が未設定です",
+        HttpStatusCode.UnprocessableEntity => "歌唱セッションを作れません: 曲の指定が不正です",
+        _ => $"歌唱セッションを作れません: Coreが拒否しました(HTTP {(int)status})",
+    };
+
     /// {
     ///   責務: [SaveEditsAsync: 歌詞・ノートの未保存の編集をCoreへ保存する]
     ///   処理: [1: 接続中でなければ何もしない, 2: 接続の寿命のtokenで保存する(切断で中断される)]
@@ -674,7 +752,7 @@ public sealed class ShellViewModel : INotifyPropertyChanged, IAsyncDisposable
         _lifetime = null;
         var old = _connection;
         _connection = null;
-        _connecting = _submitting = _cancelling = _songBusy = _modelBusy = false;
+        _connecting = _submitting = _cancelling = _songBusy = _modelBusy = _singing = false;
         _job = null;
         _models = "未取得";
         _modelPackages = "未取得";
