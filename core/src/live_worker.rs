@@ -20,6 +20,7 @@ use crate::{
     karaoke_session_api::KaraokeSessionHost,
     live_scoring::{
         HostCredit, LiveResult, LiveScorer, LiveScoringError, MicrophoneSource, PumpReport,
+        ScoredFrame,
     },
     scoring::{ScoringError, estimator::PitchEstimator},
 };
@@ -79,12 +80,13 @@ enum Command {
 
 /// {
 ///   責務: [`WorkerStats`: workerの累計と直近の失敗。精度は主張しない]
-///   フィールド: [report: 累計のpump結果, last_error: 直近の失敗(rebindで消える)]
+///   フィールド: [report: 累計のpump結果, last_error: 直近の失敗(rebindで消える), latest_frame: 直近に完成したframe(表示用)]
 /// }
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct WorkerStats {
     pub report: PumpReport,
     pub last_error: Option<LiveScoringError>,
+    pub latest_frame: Option<ScoredFrame>,
 }
 
 /// {
@@ -276,6 +278,7 @@ fn tick<E: PitchEstimator, S: MicrophoneSource>(
     stats.report.frames += report.frames;
     stats.report.accepted += report.accepted;
     stats.report.fresh_samples += report.fresh_samples;
+    stats.latest_frame = scorer.latest_frame();
     match outcome {
         Ok(()) if report.read > 0 => stats.last_error = None,
         Ok(()) => {}

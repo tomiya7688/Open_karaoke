@@ -27,7 +27,7 @@ use axum::{
     },
     routing::{get, post},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, broadcast};
 use tokio_stream::{Stream, wrappers::BroadcastStream};
@@ -42,6 +42,7 @@ use crate::{
         KaraokeSession, KaraokeSessionRegistry, PresentedStreamSample, ScoringMode, SessionEvent,
         SessionSnapshot,
     },
+    live_scoring::LiveScoreView,
 };
 
 /// Concurrent karaoke SSE subscriptions across all sessions.
@@ -54,7 +55,8 @@ const LIVE_EVENT_CAPACITY: usize = crate::karaoke_session::EVENT_LOG_LIMIT;
 ///   フィールド: [
 ///     registry: 非終端1件のみ許すregistry(短いlockで直列化する。lock中にawaitしない),
 ///     live: 遷移ごとのSessionEventを購読者へ流すbroadcast,
-///     sse_budget: 同時SSE購読の上限(`MAX_KARAOKE_SSE_CONNECTIONS`)
+///     sse_budget: 同時SSE購読の上限(`MAX_KARAOKE_SSE_CONNECTIONS`),
+///     live_score: 現行セッションの音程・採点の現在値(session_idとの組。状態機械の外に置き、event_seqを進めない)
 ///   ]
 ///   補足: [Controllerはこの型経由でだけ状態を変える。直接registryを持たないのでeventの配信漏れが起きない]
 /// }
@@ -63,6 +65,7 @@ pub struct KaraokeSessionHost {
     registry: Arc<Mutex<KaraokeSessionRegistry>>,
     live: broadcast::Sender<SessionEvent>,
     sse_budget: Arc<Semaphore>,
+    live_score: Arc<Mutex<Option<(Uuid, LiveScoreView)>>>,
 }
 
 impl KaraokeSessionHost {
@@ -78,7 +81,38 @@ impl KaraokeSessionHost {
             registry: Arc::new(Mutex::new(KaraokeSessionRegistry::new(core_instance_id))),
             live: broadcast::channel(LIVE_EVENT_CAPACITY).0,
             sse_budget: Arc::new(Semaphore::new(MAX_KARAOKE_SSE_CONNECTIONS)),
+            live_score: Arc::new(Mutex::new(None)),
         }
+    }
+
+    /// {
+    ///   責務: [`set_live_score`: セッションの音程・採点の現在値を置き換える(Controller/採点worker用)]
+    ///   処理: [1: 短いlockで(session_id, view)を保持する(状態機械・eventは変えない)]
+    ///   引数: [session_id, view]
+    ///   戻り値: []
+    ///   副作用: [旧セッションの値は捨てる]
+    /// }
+    pub fn set_live_score(&self, session_id: Uuid, view: LiveScoreView) {
+        *self
+            .live_score
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some((session_id, view));
+    }
+
+    /// {
+    ///   責務: [`live_score`: 指定セッションの音程・採点の現在値を返す]
+    ///   処理: [1: 保持中のsession_idが一致する時だけ複製して返す]
+    ///   引数: [session_id]
+    ///   戻り値: [`Option<LiveScoreView>`: 採点が接続されていなければNone]
+    /// }
+    #[must_use]
+    pub fn live_score(&self, session_id: Uuid) -> Option<LiveScoreView> {
+        self.live_score
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .filter(|(id, _)| *id == session_id)
+            .map(|(_, view)| view.clone())
     }
 
     /// {
@@ -660,17 +694,33 @@ async fn create(
 /// {
 ///   責務: [`read`: 指定セッションの現在状態を返す]
 ///   引数: [state, id: session_id]
-///   戻り値: [snapshot。未知のidは404]
+///   戻り値: [snapshotと`live_score`(音程・採点の現在値、未接続ならキー無し)。未知のidは404]
 /// }
 async fn read(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
-) -> Result<Json<SessionSnapshot>, KaraokeApiError> {
-    state
-        .karaoke_host()
-        .snapshot(id)
-        .map(Json)
+) -> Result<Json<SessionWithLiveScore>, KaraokeApiError> {
+    let host = state.karaoke_host();
+    host.snapshot(id)
+        .map(|snapshot| {
+            Json(SessionWithLiveScore {
+                snapshot,
+                live_score: host.live_score(id),
+            })
+        })
         .map_err(|error| KaraokeApiError::from_session(&error))
+}
+
+/// {
+///   責務: [`SessionWithLiveScore`: `GET /karaoke-sessions/{id}`の応答。snapshotの全フィールドへ`live_score`を追加する(追加のみ)]
+///   フィールド: [snapshot: 既存の状態(フラット), live_score: 音程・採点の現在値。採点が接続されていなければキーごと省く(既存の形を変えない)]
+/// }
+#[derive(Serialize)]
+struct SessionWithLiveScore {
+    #[serde(flatten)]
+    snapshot: SessionSnapshot,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    live_score: Option<LiveScoreView>,
 }
 
 /// {

@@ -13,8 +13,10 @@ use uuid::Uuid;
 
 use crate::{
     audio_clock::ClockEpoch,
+    karaoke_live::{LiveScoringHandle, LiveScoringProvider, MICROPHONE_UNAVAILABLE_CODE},
     karaoke_session::{EventOrigin, KaraokeError, KaraokeState, ScoringMode, SessionSnapshot},
     karaoke_session_api::KaraokeSessionHost,
+    live_scoring::LiveScoreView,
 };
 
 /// Stable code recorded when the song cannot be read while preparing.
@@ -121,11 +123,32 @@ impl From<KaraokeError> for ControllerError {
 }
 
 /// {
-///   責務: [`HeldLease`: 現在保持しているデバイス貸出とその持ち主セッション]
+///   責務: [`HeldLease`: 現在保持しているデバイス貸出とその持ち主セッション。採点接続も同じ寿命で持つ]
+///   フィールド: [session_id, lease, host: 返却時に結果を載せる先, live: 採点接続(未接続・マイク不可ならNone)]
+///   補足: [返却(drop)の時に、その時点のsnapshotの資格で採点を確定する。どの返却経路でも漏れない]
 /// }
 struct HeldLease {
     session_id: Uuid,
     lease: Box<dyn DeviceLease>,
+    host: KaraokeSessionHost,
+    live: Option<Box<dyn LiveScoringHandle>>,
+}
+
+impl Drop for HeldLease {
+    /// {
+    ///   責務: [`drop`: 返却時に採点を確定する]
+    ///   処理: [1: 採点接続があれば取り出す, 2: 現在のsnapshotで`finish`する(snapshotが無ければ何もしない)]
+    ///   引数: []
+    ///   戻り値: []
+    ///   副作用: [workerを止めてjoinし、hostの`live_score`を確定にする]
+    /// }
+    fn drop(&mut self) {
+        if let Some(mut live) = self.live.take()
+            && let Ok(snapshot) = self.host.snapshot(self.session_id)
+        {
+            live.finish(&snapshot);
+        }
+    }
 }
 
 /// {
@@ -138,6 +161,7 @@ pub struct KaraokeSessionController {
     songs: Arc<dyn SongSource>,
     leases: Arc<dyn DeviceLeaseProvider>,
     held: Mutex<Option<HeldLease>>,
+    live: Option<Arc<dyn LiveScoringProvider>>,
 }
 
 impl KaraokeSessionController {
@@ -157,7 +181,38 @@ impl KaraokeSessionController {
             songs,
             leases,
             held: Mutex::new(None),
+            live: None,
         }
+    }
+
+    /// {
+    ///   責務: [`with_live_scoring`: 歌唱中の音程・採点の接続を有効にする(未指定なら採点しない)]
+    ///   処理: [1: 作り手を保持する]
+    ///   引数: [provider]
+    ///   戻り値: [`Self`]
+    /// }
+    #[must_use]
+    pub fn with_live_scoring(mut self, provider: Arc<dyn LiveScoringProvider>) -> Self {
+        self.live = Some(provider);
+        self
+    }
+
+    /// {
+    ///   責務: [`start_live`: 貸出と同時に採点接続を作る(内部)]
+    ///   処理: [1: 作り手が無ければ何もしない, 2: 開始に失敗(マイク無し等)したら、採点なし・資格なしを現在値へ載せる(セッションは続く)]
+    ///   引数: [snapshot: 準備完了時の状態]
+    ///   戻り値: [`Option<Box<dyn LiveScoringHandle>>`]
+    /// }
+    fn start_live(&self, snapshot: &SessionSnapshot) -> Option<Box<dyn LiveScoringHandle>> {
+        let provider = self.live.as_ref()?;
+        if let Ok(handle) = provider.start(&self.host, snapshot) {
+            return Some(handle);
+        }
+        self.host.set_live_score(
+            snapshot.session_id,
+            LiveScoreView::unavailable(MICROPHONE_UNAVAILABLE_CODE),
+        );
+        None
     }
 
     /// {
@@ -210,7 +265,13 @@ impl KaraokeSessionController {
             Ok(lease) => {
                 let moved = self.host.finish_preparing(session_id, Ok(()))?;
                 if moved {
-                    *held = Some(HeldLease { session_id, lease });
+                    let live = self.start_live(&self.host.snapshot(session_id)?);
+                    *held = Some(HeldLease {
+                        session_id,
+                        lease,
+                        host: self.host.clone(),
+                        live,
+                    });
                 }
             }
             Err(_) => {
@@ -280,7 +341,13 @@ impl KaraokeSessionController {
             .acquire(session_id)
             .map_err(|_| KaraokeError::DeviceUnavailable)?;
         let recovered = self.host.recover(session_id)?;
-        *held = Some(HeldLease { session_id, lease });
+        let live = self.start_live(&recovered);
+        *held = Some(HeldLease {
+            session_id,
+            lease,
+            host: self.host.clone(),
+            live,
+        });
         Ok(recovered)
     }
 
@@ -400,12 +467,15 @@ impl KaraokeSessionController {
             // 後退・停止中の報告は状態機械が拒否する。拒否は異常ではないので無視する。
             let _ = self.host.report_presented(origin, presented);
         }
-        let still_alive = self
-            .host
-            .snapshot(session_id)
-            .is_ok_and(|after| alive(after.state));
+        let after = self.host.snapshot(session_id);
+        let still_alive = after.as_ref().is_ok_and(|after| alive(after.state));
         if !still_alive {
             *held = None;
+        } else if let (Some(live), Ok(after)) =
+            (held.as_mut().and_then(|entry| entry.live.as_mut()), &after)
+        {
+            // 再生の時計epochへ追従し、最新の音程・採点を現在値へ載せる。
+            live.sync(after);
         }
         still_alive
     }

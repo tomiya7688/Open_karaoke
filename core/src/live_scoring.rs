@@ -9,10 +9,12 @@ use serde::Serialize;
 use crate::{
     audio_clock::{ClockEpoch, ClockError, ClockSession, LatencyCalibration},
     audio_engine::{AudioIo, TimestampedMicrophoneSample},
-    karaoke_session::{EventOrigin, KaraokeError, KaraokeSessionRegistry, ScoreEligibility},
+    karaoke_session::{
+        ClockQuality, EventOrigin, KaraokeError, KaraokeSessionRegistry, ScoreEligibility,
+    },
     karaoke_session_api::KaraokeSessionHost,
     scoring::{
-        FrameOutcome, ScoreResult, ScoringError, ScoringSession,
+        FrameOutcome, PitchObservation, ScoreResult, ScoringError, ScoringSession,
         estimator::{PitchEstimator, map_capture_frame},
     },
 };
@@ -148,11 +150,12 @@ pub enum LiveScoringError {
 
 /// {
 ///   責務: [`ScoredFrame`: 1 frameの採点結果と加点の増分。精度は主張しない]
-///   フィールド: [outcome: 採点timelineでの扱い, latency: 遅延補正の品質, fresh_samples: 台帳で新規に加点できたsample数]
+///   フィールド: [outcome: 採点timelineでの扱い, f0_hz: 有声frameの基本周波数(無声・旧epochはNone), latency: 遅延補正の品質, fresh_samples: 台帳で新規に加点できたsample数]
 /// }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ScoredFrame {
     pub outcome: FrameOutcome,
+    pub f0_hz: Option<f32>,
     pub latency: LatencyCalibration,
     pub fresh_samples: u64,
 }
@@ -169,12 +172,13 @@ pub struct LiveResult {
 
 /// {
 ///   責務: [`LiveScorer`: 推定器・時刻写像・採点timeline・台帳を1つのworker用の部品として束ねる]
-///   フィールド: [estimator: F0推定器, scoring: 採点セッション]
+///   フィールド: [estimator: F0推定器, scoring: 採点セッション, latest: 直近に完成したframeの結果(表示用)]
 ///   補足: [継承を使わず保持・委譲する。ここではallocation/IO/lockを音声callbackへ持ち込まない(workerが呼ぶ)]
 /// }
 pub struct LiveScorer<E: PitchEstimator> {
     estimator: E,
     scoring: ScoringSession,
+    latest: Option<ScoredFrame>,
 }
 
 impl<E: PitchEstimator> LiveScorer<E> {
@@ -186,7 +190,11 @@ impl<E: PitchEstimator> LiveScorer<E> {
     /// }
     #[must_use]
     pub fn new(estimator: E, scoring: ScoringSession) -> Self {
-        Self { estimator, scoring }
+        Self {
+            estimator,
+            scoring,
+            latest: None,
+        }
     }
 
     /// {
@@ -226,14 +234,49 @@ impl<E: PitchEstimator> LiveScorer<E> {
         credit: &mut C,
         sample: TimestampedMicrophoneSample,
     ) -> Result<Option<ScoredFrame>, LiveScoringError> {
+        let scored = self.score_sample(clock, credit, sample)?;
+        if scored.is_some() {
+            self.latest = scored;
+        }
+        Ok(scored)
+    }
+
+    /// {
+    ///   責務: [`latest_frame`: 直近に完成したframeの結果を返す(snapshot表示用)]
+    ///   処理: [1: 保持している値を複製して返す]
+    ///   引数: []
+    ///   戻り値: [`Option<ScoredFrame>`: frameが1つも完成していなければNone]
+    /// }
+    #[must_use]
+    pub const fn latest_frame(&self) -> Option<ScoredFrame> {
+        self.latest
+    }
+
+    /// {
+    ///   責務: [`score_sample`: `push`の本体。直近frameの保持は呼び出し側で行う(内部)]
+    ///   処理: [`push`と同じ]
+    ///   引数: [clock, credit, sample]
+    ///   戻り値: [`Result<Option<ScoredFrame>, LiveScoringError>`]
+    /// }
+    fn score_sample<C: CreditSink>(
+        &mut self,
+        clock: &ClockSession,
+        credit: &mut C,
+        sample: TimestampedMicrophoneSample,
+    ) -> Result<Option<ScoredFrame>, LiveScoringError> {
         let Some(captured) = self.estimator.push(sample) else {
             return Ok(None);
+        };
+        let f0_hz = match captured.observation {
+            PitchObservation::Voiced { f0_hz, .. } => Some(f0_hz),
+            PitchObservation::Unvoiced => None,
         };
         let (frame, mapped) = match map_capture_frame(clock, captured) {
             Ok(pair) => pair,
             Err(ClockError::StaleEpoch) => {
                 return Ok(Some(ScoredFrame {
                     outcome: FrameOutcome::StaleEpochDropped,
+                    f0_hz: None,
                     latency: LatencyCalibration::Unknown,
                     fresh_samples: 0,
                 }));
@@ -241,6 +284,7 @@ impl<E: PitchEstimator> LiveScorer<E> {
             Err(ClockError::BeforeSongStart) => {
                 return Ok(Some(ScoredFrame {
                     outcome: FrameOutcome::PreRoll,
+                    f0_hz,
                     latency: LatencyCalibration::Unknown,
                     fresh_samples: 0,
                 }));
@@ -262,6 +306,7 @@ impl<E: PitchEstimator> LiveScorer<E> {
         }
         Ok(Some(ScoredFrame {
             outcome,
+            f0_hz,
             latency: mapped.latency,
             fresh_samples,
         }))
@@ -368,6 +413,134 @@ impl<E: PitchEstimator> LiveScorer<E> {
         LiveResult {
             finality,
             result: self.scoring.result(),
+        }
+    }
+}
+
+/// {
+///   責務: [`LiveScoringStatus`: 歌唱採点の状態。マイク無し・初期化失敗は`unavailable`で、再生は続く]
+///   フィールド: [unavailable: 採点なし, active: 採点中, finished: 結果確定済み]
+/// }
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LiveScoringStatus {
+    Unavailable,
+    Active,
+    Finished,
+}
+
+/// {
+///   責務: [`LiveFrameView`: 最新frameのJSON表現。精度は主張しない]
+///   フィールド: [
+///     outcome: accepted/pre_roll/stale_epoch_dropped/outside_timeline,
+///     f0_hz: 有声なら基本周波数,
+///     target_midi_note: 該当ノート(休符・採点外はNone),
+///     cent_error: 目標との誤差cent(無声・低信頼・採点外はNone),
+///     latency: 遅延補正の品質,
+///     fresh_samples: 新規に加点したsample数
+///   ]
+/// }
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct LiveFrameView {
+    pub outcome: &'static str,
+    pub f0_hz: Option<f32>,
+    pub target_midi_note: Option<u8>,
+    pub cent_error: Option<f64>,
+    pub latency: ClockQuality,
+    pub fresh_samples: u64,
+}
+
+impl From<ScoredFrame> for LiveFrameView {
+    /// {
+    ///   責務: [from: `ScoredFrame`をJSON表現へ写す]
+    ///   処理: [1: outcomeを固定文字列へ, 2: 採点に取り込んだ場合だけ比較値を載せる, 3: 遅延を品質へ写す]
+    ///   引数: [frame]
+    ///   戻り値: [`Self`]
+    /// }
+    fn from(frame: ScoredFrame) -> Self {
+        let (outcome, comparison) = match frame.outcome {
+            FrameOutcome::Accepted(comparison) => ("accepted", Some(comparison)),
+            FrameOutcome::StaleEpochDropped => ("stale_epoch_dropped", None),
+            FrameOutcome::PreRoll => ("pre_roll", None),
+            FrameOutcome::OutsideTimeline => ("outside_timeline", None),
+        };
+        Self {
+            outcome,
+            f0_hz: frame.f0_hz,
+            target_midi_note: comparison.and_then(|c| c.target_midi_note),
+            cent_error: comparison.and_then(|c| c.cent_error),
+            latency: ClockQuality::from_latency(frame.latency),
+            fresh_samples: frame.fresh_samples,
+        }
+    }
+}
+
+/// {
+///   責務: [`LiveScoreView`: セッションsnapshotへ載せる現在の音程・採点。`GET /karaoke-sessions/{id}`の`live_score`]
+///   フィールド: [
+///     status: 採点の状態,
+///     eligible: 採点結果を得られる状態か(unavailableはfalse),
+///     reason: unavailableの理由コード,
+///     latest_frame: 最新の音程frame,
+///     result: finished後の採点結果(確定/暫定付き)
+///   ]
+/// }
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LiveScoreView {
+    pub status: LiveScoringStatus,
+    pub eligible: bool,
+    pub reason: Option<String>,
+    pub latest_frame: Option<LiveFrameView>,
+    pub result: Option<LiveResult>,
+}
+
+impl LiveScoreView {
+    /// {
+    ///   責務: [`unavailable`: 採点なしの表現を作る]
+    ///   処理: [1: 理由付きで資格なし(eligible=false)にする]
+    ///   引数: [reason: 理由コード]
+    ///   戻り値: [`Self`]
+    /// }
+    #[must_use]
+    pub fn unavailable(reason: &str) -> Self {
+        Self {
+            status: LiveScoringStatus::Unavailable,
+            eligible: false,
+            reason: Some(reason.to_owned()),
+            latest_frame: None,
+            result: None,
+        }
+    }
+
+    /// {
+    ///   責務: [`active`: 採点中の表現を作る]
+    ///   引数: [latest: 最新frame]
+    ///   戻り値: [`Self`]
+    /// }
+    #[must_use]
+    pub fn active(latest: Option<ScoredFrame>) -> Self {
+        Self {
+            status: LiveScoringStatus::Active,
+            eligible: true,
+            reason: None,
+            latest_frame: latest.map(LiveFrameView::from),
+            result: None,
+        }
+    }
+
+    /// {
+    ///   責務: [`finished`: 確定した結果の表現を作る]
+    ///   引数: [latest: 最後のframe, result: 資格に応じた結果]
+    ///   戻り値: [`Self`]
+    /// }
+    #[must_use]
+    pub fn finished(latest: Option<ScoredFrame>, result: LiveResult) -> Self {
+        Self {
+            status: LiveScoringStatus::Finished,
+            eligible: true,
+            reason: None,
+            latest_frame: latest.map(LiveFrameView::from),
+            result: Some(result),
         }
     }
 }

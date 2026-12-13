@@ -12,6 +12,7 @@ pub mod audio_wav;
 pub mod ffmpeg_bundle;
 pub mod inference_policy;
 pub mod karaoke_controller;
+pub mod karaoke_live;
 pub mod karaoke_runtime;
 pub mod karaoke_session;
 pub mod karaoke_session_api;
