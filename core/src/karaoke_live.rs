@@ -189,7 +189,9 @@ struct WorkerLiveHandle {
 impl WorkerLiveHandle {
     /// {
     ///   責務: [`give_up`: 以後の採点を止め、採点なし(資格なし)として報告する(内部)]
+    ///   処理: [1: 終了印を立てる, 2: unavailableの現在値をhostへ載せる]
     ///   引数: [snapshot, code: 理由コード]
+    ///   戻り値: []
     ///   副作用: [hostの現在値をunavailableにする。再生は止めない]
     /// }
     fn give_up(&mut self, snapshot: &SessionSnapshot, code: &str) {

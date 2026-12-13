@@ -514,6 +514,7 @@ impl LiveScoreView {
 
     /// {
     ///   責務: [`active`: 採点中の表現を作る]
+    ///   処理: [1: 最新frameをJSON表現へ写し、資格あり(eligible=true)にする]
     ///   引数: [latest: 最新frame]
     ///   戻り値: [`Self`]
     /// }
@@ -530,6 +531,7 @@ impl LiveScoreView {
 
     /// {
     ///   責務: [`finished`: 確定した結果の表現を作る]
+    ///   処理: [1: 最後のframeと結果を載せ、資格あり(eligible=true)にする]
     ///   引数: [latest: 最後のframe, result: 資格に応じた結果]
     ///   戻り値: [`Self`]
     /// }
