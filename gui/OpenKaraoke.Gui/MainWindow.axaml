@@ -224,8 +224,13 @@
                   </DataTemplate>
                 </ListBox.ItemTemplate>
               </ListBox>
-              <Button Grid.Row="3" Classes="accent" Content="選んだ曲を表示" HorizontalAlignment="Stretch"
-                      IsEnabled="{Binding CanLoadSong}" Click="LoadSongClick" />
+              <Grid Grid.Row="3" ColumnDefinitions="*,*" ColumnSpacing="8">
+                <Button Grid.Column="0" Classes="accent" Content="選んだ曲を表示" HorizontalAlignment="Stretch"
+                        IsEnabled="{Binding CanLoadSong}" Click="LoadSongClick" />
+                <Button Grid.Column="1" Content="歌う" HorizontalAlignment="Stretch"
+                        IsEnabled="{Binding CanSing}" Click="SingClick"
+                        AutomationProperties.Name="選んだ曲を歌う" />
+              </Grid>
             </Grid>
           </Border>
 
