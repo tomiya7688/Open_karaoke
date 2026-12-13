@@ -43,7 +43,7 @@
 ## 16.2 実装（PlaybackFollower）
 場所: `gui/OpenKaraoke.Client/PlaybackFollower.cs`・`KaraokeSessionModels.cs`、`ICoreApi.GetCurrentKaraokeSessionAsync` / `SendKaraokeCommandAsync`（`CoreApiClient.cs`）、`ShellViewModel.Playback`（接続でAttach・切断でDetach）、`MainWindow.axaml`の操作行。テスト: `gui/OpenKaraoke.Client.Tests/PlaybackFollowerTests.cs`。
 
-- 契約は [#107 107.2](issue-107-karaoke-session.md#1072-transport-api実装済み) のとおり。Coreがセッションを作る/位置を報告するrouteはクライアントに無く、GUIは `GET /karaoke-sessions/current`（404=セッション無し）と `POST /karaoke-sessions/{id}/commands` だけを使う。
+- 契約は [#107 107.2](issue-107-karaoke-session.md#1072-transport-api実装済み) のとおり。位置を報告するrouteはクライアントに無く、GUIは `GET /karaoke-sessions/current`（404=セッション無し）と `POST /karaoke-sessions/{id}/commands` を使う。セッションの作成は、107.3bで追加された `POST /karaoke-sessions`（本文`{"song_id"}`、201でready、デバイス占有時は201で`failed`、409=別セッション稼働中、404=曲/伴奏が不正、503=Core未構成）が入口で、[#107 107.3b](issue-107-karaoke-session.md#107.3b-実接続実装済みmock出力のみで検証)に従う。**GUI側の作成呼出し(`ICoreApi`への追加と画面の導線)は未実装**で、別作業とする。
 - 状態の取得は200ms間隔の一定間隔取得（`WatchJobAsync`と同じ方針）。SSEは107.5のsubscription上限の実測後に検討する（未決事項に残す）。取得失敗はその場で「Core切断」表示にして次の成功で復帰する。
 - 受理規則（`PlaybackFollower.Apply`）: 別Core世代=捨てる / 別セッション=取得経路だけ乗り換え（コマンド応答では捨てる） / `state_revision`が現行より古い=捨てる / `transport_epoch`が現行より古い=捨てる / 同revision・同epochで再生位置が後退=捨てる / 新epochまたは新セッション=受理して`EpochChanged`を通知（16.3で歌唱線・暫定採点を破棄する）。
 - 操作: 各コマンドは1件ずつ送り、その時点の最新`state_revision`・宛先Core世代・新しい`command_id`を付ける。409は**自動再送せず**状態を取得し直して「もう一度」と知らせる（二重適用を避ける）。422は範囲外、その他の失敗はCore切断表示。seekは曲の終端直前へ収める（Coreはduration未満のみ受理）。待機中にセッションが切り替わった操作は新セッションへ送らず取り消す。stopは中断（interrupted）中も送れる。切断後に遅れて失敗した操作は表示へ影響させない。
@@ -63,7 +63,7 @@
 | 16.2-8 | 位置は48kHz整数sample。GUIは時計・採点を持たず補間もしない | `StaleRules`（位置は提示sampleのみ） |
 | 16.2-9 | 一定間隔の取得がDetachで止まり、失敗でも続く | `PollingLoop` |
 | 16.2-10 | 契約外の応答（未知state・位置>長さ・別セッションの応答・不正な要求）を拒否 | `ClientRoutes` |
-| 実Core | 実Coreで`current`が404=null（セッション作成routeが無いためコマンドの実結合は不可） | `NativeTests`（`<core.exe> <python.exe>`付きの実行のみ） |
+| 実Core | 実Coreで`current`が404=null（GUIに作成呼出しがまだ無いため、コマンドの実結合は未実施。作成routeは107.3bでCore側に追加済み） | `NativeTests`（`<core.exe> <python.exe>`付きの実行のみ） |
 
 **未実装/Unverified**: 表示補間（スナップショット間の補間と上限は未決のまま実装しない）、SSE購読、実Windowの目視・IME・高DPI、実音声との同期（#12/#13/#40）、`clock_quality: unknown`時の表示方針は文字表示のみ。
 

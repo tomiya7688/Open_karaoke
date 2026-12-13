@@ -4,6 +4,7 @@ use std::{
     io::{self, IsTerminal, Read, Write},
     net::SocketAddr,
     path::PathBuf,
+    sync::Arc,
     time::Duration,
 };
 
@@ -13,6 +14,7 @@ use open_karaoke_core::{
     audio_job::AudioImportConfig,
     ffmpeg_bundle::{MediaTools, verify_bundle},
     inference_policy::{WorkerPriority, parse_max_heavy_jobs},
+    karaoke_runtime::{CpalOutputOpener, DEFAULT_PUMP_INTERVAL, KaraokePump, build_controller},
     runtime_layout::{RUNTIME_MANIFEST_FILE, RuntimeLayout, RuntimeManifest},
     song_library::SongLibrary,
 };
@@ -98,8 +100,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 起動(ready通知)を遅らせないよう裏で行い、長時間起動でも残らないよう1時間ごとに繰り返す。
     // 掃除タスクはCoreの終了まで走らせる(ハンドルは保持しない)。
     drop(audio.spawn_import_sweeper(IMPORT_SWEEP_INTERVAL, IMPORT_RETENTION));
-    let state = AppState::with_analysis(service.client())
-        .with_core_instance_id(instance_id)
+    let state = AppState::with_analysis(service.client()).with_core_instance_id(instance_id);
+    // 歌唱セッションの本番組み立て: 実ライブラリ + 既定の出力デバイス(選択UIは#110、マイク採点は実機ゲート後)。
+    let controller = Arc::new(build_controller(
+        state.karaoke_host(),
+        library.clone(),
+        Arc::new(CpalOutputOpener::new()),
+    ));
+    let pump = KaraokePump::spawn(Arc::clone(&controller), DEFAULT_PUMP_INTERVAL)?;
+    let state = state
+        .with_karaoke_controller(controller)
         .with_song_library(library)
         .with_audio_import(audio)
         .with_media_tools(media_tools)
@@ -116,6 +126,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         result = tokio::signal::ctrl_c() => result,
         _ = owner_lifetime => Ok(()),
     };
+    // 駆動threadを止め、貸出中の出力を先に返す。
+    drop(pump);
     state.begin_shutdown().await;
     service.shutdown().await;
     result?;

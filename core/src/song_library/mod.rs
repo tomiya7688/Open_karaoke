@@ -158,6 +158,16 @@ pub struct SongPage {
     pub next_after: Option<Uuid>,
 }
 
+/// {
+///   責務: [`AccompanimentFile`: 公開済みの曲の伴奏WAVの場所と、メタデータ上の曲長]
+///   フィールド: [path: 通常ファイルであることを確認済みの伴奏WAV, `duration_samples`: `song.json`の曲長(48kHz整数sample)]
+/// }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AccompanimentFile {
+    pub path: PathBuf,
+    pub duration_samples: u64,
+}
+
 #[derive(Clone)]
 pub struct SongLibrary {
     artifact_root: Arc<PathBuf>,
@@ -284,6 +294,26 @@ impl SongLibrary {
             return Err(ImportError::NotFound);
         }
         Ok(Self::load_at(&path, id)?.0)
+    }
+
+    /// {
+    ///   責務: [`accompaniment`: 公開済みの曲の伴奏WAVの場所と曲長を、再生用に解決する]
+    ///   処理: [1: `load`で公開済みbundleを検証する 2: files.accompanimentを保存先の下の相対pathとして解決する(リンクは拒否) 3: 通常ファイルであることを確認する]
+    ///   引数: [id: 曲ID]
+    ///   戻り値: [`AccompanimentFile`: pathと曲長(WAV本体の形式検査は呼び出し側が行う)]
+    ///   エラー: [`NotFound`: 曲が無い, `Invalid`/`Io`: 公開物の欠落・不正・リンク]
+    /// }
+    /// # Errors
+    /// Rejects absent songs and unsafe or missing accompaniment files.
+    pub fn accompaniment(&self, id: Uuid) -> Result<AccompanimentFile, ImportError> {
+        let bundle = self.load(id)?;
+        let song = under(&self.root, &id.to_string())?;
+        let path = under(&song, &bundle.song.files.accompaniment)?;
+        files::regular_file(&path)?;
+        Ok(AccompanimentFile {
+            path,
+            duration_samples: bundle.song.duration_samples,
+        })
     }
 
     /// {

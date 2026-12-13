@@ -48,9 +48,32 @@ pub trait SongSource: Send + Sync {
 }
 
 /// {
-///   責務: [`DeviceLease`: 音声デバイスの排他貸出。dropで返却される]
+///   責務: [`PlaybackReport`: 貸出が再生制御の1周期で観測した結果。Controllerが状態機械へ橋渡しする]
+///   フィールド: [presented_song_sample: 出力が提示済みの曲位置(48kHz整数sample。観測できなければNone), fault: 再生を続けられない異常の診断コード(あればinterruptへ変換される)]
 /// }
-pub trait DeviceLease: Send {}
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct PlaybackReport {
+    pub presented_song_sample: Option<u64>,
+    pub fault: Option<&'static str>,
+}
+
+/// {
+///   責務: [`DeviceLease`: 音声デバイスの排他貸出。dropで返却される]
+///   フィールド: [なし(実装型が持つ)]
+///   補足: [実デバイスの貸出だけが`sync_playback`で再生を制御する。既定実装は何もしないので、fakeはそのまま使える]
+/// }
+pub trait DeviceLease: Send {
+    /// {
+    ///   責務: [`sync_playback`: セッションの状態(play/pause/seek)を出力の再生状態へ合わせ、提示位置と異常を返す]
+    ///   処理: [既定は何もしない(デバイスを持たない貸出)]
+    ///   引数: [snapshot: 持ち主セッションの現在状態]
+    ///   戻り値: [`PlaybackReport`]
+    ///   副作用: [実装はfeederの再配置・stream play/pauseを行う。呼び出しはControllerのlock内で直列化される]
+    /// }
+    fn sync_playback(&mut self, _snapshot: &SessionSnapshot) -> PlaybackReport {
+        PlaybackReport::default()
+    }
+}
 
 /// {
 ///   責務: [`DeviceLeaseProvider`: 入出力デバイスを1セッションへ貸し出す抽象(実体はCPAL配線の後続スライス)]
@@ -102,7 +125,7 @@ impl From<KaraokeError> for ControllerError {
 /// }
 struct HeldLease {
     session_id: Uuid,
-    _lease: Box<dyn DeviceLease>,
+    lease: Box<dyn DeviceLease>,
 }
 
 /// {
@@ -187,10 +210,7 @@ impl KaraokeSessionController {
             Ok(lease) => {
                 let moved = self.host.finish_preparing(session_id, Ok(()))?;
                 if moved {
-                    *held = Some(HeldLease {
-                        session_id,
-                        _lease: lease,
-                    });
+                    *held = Some(HeldLease { session_id, lease });
                 }
             }
             Err(_) => {
@@ -260,10 +280,7 @@ impl KaraokeSessionController {
             .acquire(session_id)
             .map_err(|_| KaraokeError::DeviceUnavailable)?;
         let recovered = self.host.recover(session_id)?;
-        *held = Some(HeldLease {
-            session_id,
-            _lease: lease,
-        });
+        *held = Some(HeldLease { session_id, lease });
         Ok(recovered)
     }
 
@@ -324,6 +341,73 @@ impl KaraokeSessionController {
         }
         *held = None;
         true
+    }
+
+    /// {
+    ///   責務: [`host`: このControllerが状態を変えるhostを返す(AppStateが同じhostを共有するため)]
+    ///   処理: [1: 内部hostをcloneする]
+    ///   引数: []
+    ///   戻り値: [`KaraokeSessionHost`: 内部registryを共有するclone]
+    /// }
+    #[must_use]
+    pub fn host(&self) -> KaraokeSessionHost {
+        self.host.clone()
+    }
+
+    /// {
+    ///   責務: [`pump`: 保持中の貸出を1周期駆動し、状態機械の再生状態をデバイスへ反映して提示位置・異常を報告する]
+    ///   引数: []
+    ///   処理: [1: 持ち主の状態を読み、稼働中でなければ貸出を返す 2: `sync_playback`で出力を状態へ合わせる 3: 異常ならinterruptして貸出を返す 4: 提示位置を報告する(終端なら貸出を返す)]
+    ///   戻り値: [`bool`: 貸出を保持しているか(返却した周期はfalse)]
+    ///   副作用: [hostへinterrupt/presentedを報告する。自動復旧・自動再生はしない]
+    ///   補足: [呼び出しは定期駆動(`KaraokePump`)とテストから。lockの順序はheld→hostで他の経路と同じ]
+    /// }
+    pub fn pump(&self) -> bool {
+        let mut held = self.lock_held();
+        let Some(session_id) = held.as_ref().map(|entry| entry.session_id) else {
+            return false;
+        };
+        let alive = |state| {
+            matches!(
+                state,
+                KaraokeState::Ready | KaraokeState::Playing | KaraokeState::Paused
+            )
+        };
+        let Ok(snapshot) = self.host.snapshot(session_id) else {
+            *held = None;
+            return false;
+        };
+        if !alive(snapshot.state) {
+            *held = None;
+            return false;
+        }
+        let Some(entry) = held.as_mut() else {
+            return false;
+        };
+        let report = entry.lease.sync_playback(&snapshot);
+        let origin = EventOrigin {
+            core_instance_id: snapshot.core_instance_id,
+            session_id,
+            epoch: snapshot.transport_epoch,
+        };
+        if let Some(code) = report.fault {
+            // 中断の報告に失敗しても貸出は返す(旧世代の報告は拒否されるだけで状態を壊さない)。
+            let _ = self.host.interrupt(origin, code);
+            *held = None;
+            return false;
+        }
+        if let Some(presented) = report.presented_song_sample {
+            // 後退・停止中の報告は状態機械が拒否する。拒否は異常ではないので無視する。
+            let _ = self.host.report_presented(origin, presented);
+        }
+        let still_alive = self
+            .host
+            .snapshot(session_id)
+            .is_ok_and(|after| alive(after.state));
+        if !still_alive {
+            *held = None;
+        }
+        still_alive
     }
 
     /// {

@@ -5,7 +5,7 @@
 
 #![allow(clippy::doc_markdown)] // JSON-style declaration comments name snake_case fields
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use axum::{
     Router,
@@ -14,6 +14,9 @@ use axum::{
 };
 use open_karaoke_core::{
     AppState, app,
+    karaoke_controller::{
+        DeviceLease, DeviceLeaseProvider, KaraokeSessionController, PreparedSong, SongSource,
+    },
     karaoke_session::{EventOrigin, ScoringMode},
     karaoke_session_api::{KaraokeSessionHost, MAX_KARAOKE_SSE_CONNECTIONS},
 };
@@ -708,4 +711,189 @@ async fn t11_commands_and_subscriptions_are_refused_while_shutting_down() {
         open_events(&router, snapshot.session_id, "").await.status(),
         StatusCode::SERVICE_UNAVAILABLE
     );
+}
+
+/// {
+///   責務: [`OneSong`: 既知の1曲だけを返す曲源(作成ルートのテスト用fake)]
+///   フィールド: [known: 読める曲のID]
+/// }
+struct OneSong {
+    known: Uuid,
+}
+
+impl SongSource for OneSong {
+    /// {
+    ///   責務: [`open`: 既知の曲だけ曲長を返す]
+    ///   処理: [1: IDを比べる]
+    ///   引数: [song_id]
+    ///   戻り値: [`Result<PreparedSong, String>`]
+    /// }
+    fn open(&self, song_id: Uuid) -> Result<PreparedSong, String> {
+        if song_id == self.known {
+            Ok(PreparedSong {
+                duration_samples: DURATION,
+            })
+        } else {
+            Err("missing".to_owned())
+        }
+    }
+}
+
+/// {
+///   責務: [`FreeLease`: デバイスを持たない貸出(fake)]
+/// }
+struct FreeLease;
+
+impl DeviceLease for FreeLease {}
+
+/// {
+///   責務: [`FreeLeases`: 常に貸し出せる貸出元(fake)]
+/// }
+struct FreeLeases;
+
+impl DeviceLeaseProvider for FreeLeases {
+    /// {
+    ///   責務: [`acquire`: 常に貸し出す]
+    ///   処理: [1: 空の貸出を返す]
+    ///   引数: [_session_id]
+    ///   戻り値: [`Result<Box<dyn DeviceLease>, String>`]
+    /// }
+    fn acquire(&self, _session_id: Uuid) -> Result<Box<dyn DeviceLease>, String> {
+        Ok(Box::new(FreeLease))
+    }
+}
+
+/// {
+///   責務: [`create_router`: 作成ルートを有効にしたrouterと既知の曲IDを作る]
+///   処理: [1: 世代IDを決める 2: 同じhostを共有するControllerを作ってAppStateへ設定する]
+///   戻り値: [(router, 既知の曲ID)]
+/// }
+fn create_router() -> (Router, Uuid) {
+    let song = Uuid::new_v4();
+    let state = AppState::new().with_core_instance_id(Uuid::new_v4());
+    let controller = KaraokeSessionController::new(
+        state.karaoke_host(),
+        Arc::new(OneSong { known: song }),
+        Arc::new(FreeLeases),
+    );
+    (
+        app(state.with_karaoke_controller(Arc::new(controller))),
+        song,
+    )
+}
+
+/// R-API1: 作成ルートは201でreadyのsnapshotを返し、currentから同じセッションを読める。
+#[tokio::test]
+async fn create_route_returns_a_ready_session() {
+    let (router, song) = create_router();
+    let (status, body) = request(
+        &router,
+        "POST",
+        "/karaoke-sessions",
+        json!({"song_id": song}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(body["state"], "ready");
+    assert_eq!(body["song_id"], json!(song));
+    assert_eq!(body["duration_samples"], DURATION);
+    let (status, current) = request(&router, "GET", "/karaoke-sessions/current", Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(current["session_id"], body["session_id"]);
+}
+
+/// R-API2: 二重作成は409(session_busy)で、既存セッションを壊さない。
+#[tokio::test]
+async fn create_route_rejects_a_second_active_session_with_409() {
+    let (router, song) = create_router();
+    let (_, first) = request(
+        &router,
+        "POST",
+        "/karaoke-sessions",
+        json!({"song_id": song}),
+    )
+    .await;
+    let (status, body) = request(
+        &router,
+        "POST",
+        "/karaoke-sessions",
+        json!({"song_id": song}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["code"], "session_busy");
+    let (_, current) = request(&router, "GET", "/karaoke-sessions/current", Value::Null).await;
+    assert_eq!(current["session_id"], first["session_id"]);
+}
+
+/// R-API3: 不正な本文は422、読めない曲は404、状態は作られない。
+#[tokio::test]
+async fn create_route_rejects_invalid_bodies_and_unknown_songs() {
+    let (router, _) = create_router();
+    for body in [
+        json!({"song_id": "not-a-uuid"}),
+        json!({}),
+        json!({"song_id": Uuid::new_v4(), "extra": 1}),
+    ] {
+        let (status, _) = request(&router, "POST", "/karaoke-sessions", body).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    let (status, body) = request(
+        &router,
+        "POST",
+        "/karaoke-sessions",
+        json!({"song_id": Uuid::new_v4()}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["code"], "song_unavailable");
+    let (status, _) = request(&router, "GET", "/karaoke-sessions/current", Value::Null).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// R-API4: Controller未設定のCoreは503を返す(作成口は有効化されたときだけ開く)。
+#[tokio::test]
+async fn create_route_is_unavailable_without_a_controller() {
+    let router = app(AppState::new());
+    let (status, body) = request(
+        &router,
+        "POST",
+        "/karaoke-sessions",
+        json!({"song_id": Uuid::new_v4()}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(body["code"], "karaoke_unavailable");
+}
+
+/// R-API5: 作成ルートも既存のguardの内側にある(ブラウザOriginは403、未対応のAPI版は426)。
+/// bearer認証は実行ファイル側の`CoreSession`が全ルートへ掛けるため、ここでは検査しない。
+#[tokio::test]
+async fn create_route_is_behind_the_existing_guard() {
+    let (router, song) = create_router();
+    for (header, value, expected) in [
+        ("origin", "http://example.invalid", StatusCode::FORBIDDEN),
+        (
+            "x-open-karaoke-api-version",
+            "2",
+            StatusCode::UPGRADE_REQUIRED,
+        ),
+    ] {
+        let response = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/karaoke-sessions")
+                    .header("content-type", "application/json")
+                    .header(header, value)
+                    .body(Body::from(json!({"song_id": song}).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), expected);
+    }
+    let (status, _) = request(&router, "GET", "/karaoke-sessions/current", Value::Null).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }

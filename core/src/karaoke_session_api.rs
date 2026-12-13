@@ -2,9 +2,10 @@
 //!
 //! Device-free: this layer only exposes the pure [`crate::karaoke_session`] state machine over
 //! HTTP (snapshot, play/pause/seek/stop commands and a bounded SSE subscription). Sessions are
-//! created and fed (`finish_preparing`, presented timestamps, interrupts) by the future
-//! controller through [`KaraokeSessionHost`]; clients can neither create a session nor report
-//! playback progress. Authentication is the caller's layer, exactly as for the other routes.
+//! fed (`finish_preparing`, presented timestamps, interrupts) by the controller through
+//! [`KaraokeSessionHost`]; clients cannot report playback progress. Since slice 107.3b a client
+//! may create a session only through `POST /karaoke-sessions`, which delegates to the controller.
+//! Authentication is the caller's layer, exactly as for the other routes.
 
 #![allow(clippy::doc_markdown)] // JSON-style declaration comments name snake_case fields
 
@@ -35,6 +36,7 @@ use uuid::Uuid;
 use crate::{
     AppState,
     audio_clock::{ClockEpoch, ClockSession},
+    karaoke_controller::{ControllerError, SONG_UNAVAILABLE_CODE},
     karaoke_session::{
         CommandEnvelope, CommandOutcome, EventOrigin, EventsAfter, KaraokeCommand, KaraokeError,
         KaraokeSession, KaraokeSessionRegistry, PresentedStreamSample, ScoringMode, SessionEvent,
@@ -524,6 +526,16 @@ struct CommandBody {
 }
 
 /// {
+///   責務: [`CreateBody`: `POST /karaoke-sessions`の本文]
+///   フィールド: [song_id: 保存済みの曲ID(UUID)。採点モードは全曲採点で固定(練習は107.5以降)]
+/// }
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CreateBody {
+    song_id: Uuid,
+}
+
+/// {
 ///   責務: [`EventsQuery`: SSE再接続位置。`Last-Event-ID`ヘッダーでも指定できる]
 ///   フィールド: [after: 受信済みの最後のevent_seq]
 /// }
@@ -540,6 +552,7 @@ struct EventsQuery {
 /// }
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
+        .route("/karaoke-sessions", post(create))
         .route("/karaoke-sessions/current", get(current))
         .route("/karaoke-sessions/{id}", get(read))
         .route("/karaoke-sessions/{id}/commands", post(command))
@@ -606,6 +619,42 @@ fn ensure_running(state: &AppState) -> Result<(), KaraokeApiError> {
         code: "shutting_down",
         message: error.1,
     })
+}
+
+/// {
+///   責務: [`create`: 曲を選び、デバイスを借りてセッションをready(または準備失敗のfailed)まで進める]
+///   処理: [1: 停止中なら503 2: Controller未設定なら503 3: ブロックしうる選曲・準備を別threadで実行する 4: 曲が読めなければ404、他のセッションが稼働中なら409]
+///   引数: [state, body: song_id]
+///   戻り値: [201と`SessionSnapshot`。デバイスを借りられなければ201のsnapshotが`failed`(error_code=device_unavailable)]
+///   副作用: [セッションを作り、成功時は出力デバイスを排他で借りる]
+/// }
+async fn create(
+    State(state): State<AppState>,
+    Json(body): Json<CreateBody>,
+) -> Result<(StatusCode, Json<SessionSnapshot>), KaraokeApiError> {
+    ensure_running(&state)?;
+    let controller = state.karaoke_controller().ok_or_else(|| KaraokeApiError {
+        status: StatusCode::SERVICE_UNAVAILABLE,
+        code: "karaoke_unavailable",
+        message: "Karaoke session controller is not configured".to_owned(),
+    })?;
+    let result =
+        tokio::task::spawn_blocking(move || controller.start(body.song_id, ScoringMode::WholeSong))
+            .await
+            .map_err(|_| KaraokeApiError {
+                status: StatusCode::INTERNAL_SERVER_ERROR,
+                code: "internal_error",
+                message: "Karaoke session task failed".to_owned(),
+            })?;
+    match result {
+        Ok(snapshot) => Ok((StatusCode::CREATED, Json(snapshot))),
+        Err(ControllerError::SongUnavailable(_)) => Err(KaraokeApiError {
+            status: StatusCode::NOT_FOUND,
+            code: SONG_UNAVAILABLE_CODE,
+            message: "song_unavailable: the song is missing or cannot be played".to_owned(),
+        }),
+        Err(ControllerError::Session(error)) => Err(KaraokeApiError::from_session(&error)),
+    }
 }
 
 /// {
