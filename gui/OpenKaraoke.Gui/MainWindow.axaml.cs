@@ -71,6 +71,13 @@ public sealed partial class MainWindow : Window
     private async void RefreshSongsClick(object? sender, RoutedEventArgs args) => await _model.RefreshSongsAsync();
     private async void LoadSongClick(object? sender, RoutedEventArgs args) => await _model.LoadSelectedSongAsync();
     /// {
+    ///   責務: [SingClick: 「歌う」ボタン]
+    ///   処理: [1: ViewModelへ選択中の曲での歌唱開始を依頼する]
+    ///   引数: [sender, args: Avaloniaのイベント]
+    ///   戻り値: [なし]
+    /// }
+    private async void SingClick(object? sender, RoutedEventArgs args) => await _model.SingSelectedSongAsync();
+    /// {
     ///   責務: [PlayClick: 再生ボタン]
     ///   処理: [1: Coreへ再生を依頼する]
     ///   引数: [sender, args: Avaloniaのイベント]
