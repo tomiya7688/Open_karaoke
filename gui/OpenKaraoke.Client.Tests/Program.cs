@@ -60,6 +60,8 @@ internal static class Program
             ("cancel queued commands after a session switch and ignore late failures", PlaybackFollowerTests.CommandRaces),
             ("poll the session at a bounded interval and stop on detach", PlaybackFollowerTests.PollingLoop),
             ("attach the follower on connect and detach on disconnect", PlaybackFollowerTests.ShellLifecycle),
+            ("create a karaoke session over HTTP for ready, failed, 409 and 404", PlaybackFollowerTests.CreateRoutes),
+            ("sing the selected song and show failed, 409 and 404 as errors", PlaybackFollowerTests.ShellSing),
             ("send note edits to Core with the base generation and never retry a conflict", EditorTests.ClientRoute),
             ("undo and redo lyric and note edits and reject invalid input", EditorTests.UndoRedo),
             ("convert edits to ordered ops and advance the generation on save", EditorTests.SaveOps),

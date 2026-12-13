@@ -351,6 +351,76 @@ internal static class PlaybackFollowerTests
         Check(shell.Playback.Link == FollowerLink.Detached && !shell.Playback.CanPlay, "The shell kept the session after disconnect.");
     }
 
+    /// {
+    ///   責務: [CreateRoutes: 歌唱セッション作成のHTTP経路を、成功(201 ready)・failed(device_unavailable)・409・404で確かめる]
+    ///   処理: [1: POST karaoke-sessions と song_id だけの本文, 2: failedも201の状態として返す, 3: 409/404はCoreApiExceptionで状態を保つ]
+    ///   引数: []
+    ///   戻り値: []
+    /// }
+    internal static async Task CreateRoutes()
+    {
+        var calls = new List<string>();
+        string Body(string state, string? error) => $$"""
+            {"session_id":"{{Session}}","core_instance_id":"{{Instance}}","song_id":"{{SongId}}","state":"{{state}}",
+            "state_revision":1,"transport_epoch":1,"position_song_sample":0,"position_source":"none",
+            "clock_quality":{"kind":"unknown"},"duration_samples":480000,"scoring_mode":"practice",
+            "score_eligibility":{"kind":"practice"},"error_code":{{(error is null ? "null" : $"\"{error}\"")}},"stale_rejections":0}
+            """;
+        HttpResponseMessage Created(string json) => new(HttpStatusCode.Created) { Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json") };
+        using var ok = SongTests.TestClient(async (request, _) =>
+        {
+            calls.Add($"{request.Method} {request.RequestUri!.PathAndQuery} {await request.Content!.ReadAsStringAsync()}");
+            return Created(Body("ready", null));
+        });
+        var ready = await ok.CreateKaraokeSessionAsync(SongId);
+        Check(ready.State == "ready" && ready.SongId == SongId, "The created session was not returned.");
+        Check(calls[0] == $"POST /karaoke-sessions {{\"song_id\":\"{SongId:D}\"}}", "Unexpected create request: " + calls[0]);
+
+        using var failed = SongTests.TestClient((_, _) => Task.FromResult(Created(Body("failed", "device_unavailable"))));
+        var lost = await failed.CreateKaraokeSessionAsync(SongId);
+        Check(lost.State == "failed" && lost.ErrorCode == "device_unavailable" && lost.IsTerminal, "A failed creation was not returned as a state.");
+
+        using var busy = SongTests.TestClient((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.Conflict)));
+        Check((await Throws<CoreApiException>(() => busy.CreateKaraokeSessionAsync(SongId))).StatusCode == HttpStatusCode.Conflict, "409 lost its status.");
+        using var missing = SongTests.TestClient((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound)));
+        Check((await Throws<CoreApiException>(() => missing.CreateKaraokeSessionAsync(SongId))).StatusCode == HttpStatusCode.NotFound, "404 lost its status.");
+        await Throws<ArgumentException>(() => ok.CreateKaraokeSessionAsync(Guid.Empty));
+        await Throws<InvalidDataException>(() => ok.CreateKaraokeSessionAsync(Guid.NewGuid()));
+    }
+
+    /// {
+    ///   責務: [ShellSing: 画面の「歌う」操作が、作成した状態で追従を始め、failed・409・404をエラー文言にすることを確かめる]
+    ///   処理: [1: 曲を選んで作成しready追従, 2: failedはdevice_unavailable文言, 3: 409と404は別々の文言]
+    ///   引数: []
+    ///   戻り値: []
+    /// }
+    internal static async Task ShellSing()
+    {
+        var api = new FakeSessionApi { Songs = [new SongListItem(SongId, "t", "a", 10 * Second, null)] };
+        await using var shell = new ShellViewModel((_, _, _, _) => Task.FromResult<ICoreConnection>(new FakeSessionConnection(api)));
+        await shell.ConnectAsync();
+        await shell.RefreshSongsAsync();
+        shell.SelectedSong = shell.Songs[0];
+        Check(shell.CanSing, "Singing was not allowed for a selected song.");
+
+        api.Create = _ => Snap("ready", 1, 1, 0);
+        await shell.SingSelectedSongAsync();
+        Check(api.Created.Count == 1 && api.Created[0] == SongId && shell.Error.Length == 0 && shell.Playback.CanPlay, "The created session was not followed.");
+
+        api.Create = _ => Snap("failed", 2, 1, 0, session: Guid.NewGuid()) with { ErrorCode = "device_unavailable" };
+        await shell.SingSelectedSongAsync();
+        Check(shell.Error.Contains("デバイス") && !shell.Playback.CanPlay, "A failed session was not shown as an error: " + shell.Error);
+
+        api.Create = _ => throw new CoreApiException(HttpStatusCode.Conflict);
+        await shell.SingSelectedSongAsync();
+        var busy = shell.Error;
+        Check(busy.Contains("稼働中"), "409 was not shown: " + busy);
+        api.Create = _ => throw new CoreApiException(HttpStatusCode.NotFound);
+        await shell.SingSelectedSongAsync();
+        Check(shell.Error.Contains("伴奏") && shell.Error != busy, "404 was not shown: " + shell.Error);
+        Check(shell.CanSing, "Singing stayed locked after a failure.");
+    }
+
     private static async Task WaitFor(Func<bool> condition)
     {
         for (var i = 0; i < 500 && !condition(); i++) await Task.Delay(10);
@@ -370,6 +440,16 @@ internal static class PlaybackFollowerTests
         public List<KaraokeCommandRequest> Sent { get; } = [];
         public int Polls;
         public TaskCompletionSource? Hold { get; set; }
+        public SongListItem[] Songs { get; set; } = [];
+        public Func<Guid, KaraokeSessionSnapshot>? Create { get; set; }
+        public List<Guid> Created { get; } = [];
+
+        public Task<KaraokeSessionSnapshot> CreateKaraokeSessionAsync(Guid songId, CancellationToken cancellationToken = default)
+        {
+            Created.Add(songId);
+            try { return Task.FromResult(Create!(songId)); }
+            catch (Exception error) { return Task.FromException<KaraokeSessionSnapshot>(error); }
+        }
         public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public Task<KaraokeSessionSnapshot?> GetCurrentKaraokeSessionAsync(CancellationToken cancellationToken = default)
@@ -399,7 +479,7 @@ internal static class PlaybackFollowerTests
         public Task<JobSnapshot> GetJobAsync(Guid id, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<JobSnapshot> CancelJobAsync(Guid id, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public IAsyncEnumerable<JobSnapshot> WatchJobAsync(Guid id, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<SongPage> ListSongsAsync(Guid? after = null, CancellationToken cancellationToken = default) => Task.FromResult(new SongPage([], null));
+        public Task<SongPage> ListSongsAsync(Guid? after = null, CancellationToken cancellationToken = default) => Task.FromResult(new SongPage(Songs, null));
         public Task<SongBundle> GetSongAsync(Guid id, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 

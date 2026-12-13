@@ -181,6 +181,18 @@ public sealed class PlaybackFollower : INotifyPropertyChanged
     }
 
     /// {
+    ///   責務: [Adopt: 作成したばかりのセッションの状態を受け取り、追従を始める]
+    ///   処理: [1: 未接続なら何もしない, 2: 取得経路と同じく別セッションへの乗り換えを許してApplyへ渡す(以後は取得ループが追従する)]
+    ///   引数: [snapshot: 作成応答の状態]
+    ///   戻り値: [反映結果。未接続ならWrongInstance]
+    /// }
+    public ApplyResult Adopt(KaraokeSessionSnapshot snapshot)
+    {
+        if (_api is null) return ApplyResult.WrongInstance;
+        return Apply(snapshot ?? throw new ArgumentNullException(nameof(snapshot)), allowNewSession: true);
+    }
+
+    /// {
     ///   責務: [Detach: 切断時に追従と未完了の応答を捨てる]
     ///   処理: [1: 世代を進める, 2: 状態を空にして「未接続」にする]
     ///   引数: []

@@ -78,3 +78,9 @@ public sealed record KaraokeCommandRequest(Guid CoreInstanceId, Guid CommandId, 
 ///   フィールド: [Disposition: applied | no_op | replayed, Snapshot: 適用後の状態]
 /// }
 public sealed record KaraokeCommandResult(string Disposition, KaraokeSessionSnapshot Snapshot);
+
+/// {
+///   責務: [CreateKaraokeSessionRequest: POST karaoke-sessions の本文]
+///   フィールド: [SongId: 歌う曲のID(JSONではsong_id)]
+/// }
+public sealed record CreateKaraokeSessionRequest(Guid SongId);
