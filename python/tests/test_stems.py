@@ -329,6 +329,7 @@ def test_non_finite_gpu_chunk_is_recomputed_on_cpu(device, calls, fallbacks):
 
     backend = NanOnGpu()
     backend.seen, backend.inputs, backend.device = [], [], device
+    backend.split = False
     # 区間の取り違えを検出できるよう、位置ごとに値が違う入力を使う。
     chunk = np.arange(16, dtype=np.float32).reshape(8, 2)
     result = backend.vocals(chunk)
@@ -365,7 +366,7 @@ def test_cancelled_job_does_not_start_cpu_retry(tmp_path):
             return np.full_like(samples, np.nan)
 
     backend = CancelOnGpu()
-    backend.device, backend.context = "cuda", ctx
+    backend.device, backend.context, backend.split = "cuda", ctx, False
     with pytest.raises(AnalysisCancelled):
         backend.vocals(np.ones((8, 2), dtype=np.float32))
     assert seen == ["cuda"]

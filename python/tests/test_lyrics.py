@@ -2,7 +2,7 @@ import copy
 import json
 import subprocess
 import sys
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
@@ -105,7 +105,7 @@ def test_invalid_sample_conversion(value):
     "options",
     [
         {"beam_size": 0},
-        {"device": "auto"},
+        {"device": "gpu"},
         {"language": "Japanese"},
         {"task": "translate"},
         {"analysis_version": True},
@@ -296,6 +296,8 @@ def test_decoding_uses_seeded_temperature_fallback(monkeypatch, device, restored
         ),
         # 全生成器を書き換える呼び出し。使うとGPU 0が戻らず検査に失敗する。
         manual_seed=lambda seed: states.update({key: seed for key in states}),
+        # 推論は推論モードで包まれる(実torchと同じ形の無効化コンテキスト)。
+        inference_mode=lambda: nullcontext(),
     )
     monkeypatch.setitem(sys.modules, "torch", torch)
 
@@ -315,6 +317,8 @@ def test_decoding_uses_seeded_temperature_fallback(monkeypatch, device, restored
 
     backend = WhisperBackend()
     backend.model = SimpleNamespace(transcribe=transcribe)
+    # 実装ではprepareがself.device/self.halを設定し、transcribeはそれを読む。
+    backend.device, backend.half = device, device == "cuda"
     options = {"language": "ja", "device": device, "beam_size": 5}
     before = dict(states)
     assert backend.transcribe(None, options) == {"segments": []}
@@ -338,6 +342,7 @@ def test_decoding_uses_seeded_temperature_fallback(monkeypatch, device, restored
         raise RuntimeError("device lost")
 
     torch.cuda = SimpleNamespace(current_device=lost_device)
+    backend.device, backend.half = "cuda", True
     with pytest.raises(ServiceError, match="transcription failed"):
         backend.transcribe(None, {**options, "device": "cuda"})
 
