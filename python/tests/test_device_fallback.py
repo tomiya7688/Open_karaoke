@@ -325,3 +325,64 @@ def test_alignment_emissions_fall_back_to_cpu(cuda_torch):
     forwards = [call for call in cuda_torch.calls if call[0] == "forward"]
     # fp16(autocast)中のcuda -> fp32のcuda -> cpu の順
     assert [(f[1], f[2]) for f in forwards] == [("cuda", True), ("cuda", False), ("cpu", False)]
+
+
+class FakeMovable:
+    """cudaへの転送だけOOMになるモデル代役。"""
+
+    def __init__(self, error):
+        self.device, self.error = "cpu", error
+
+    def to(self, device):
+        if device == "cuda":
+            self.device = "cuda"  # 部分転送を再現する
+            raise self.error
+        self.device = device
+        return self
+
+
+def test_to_device_or_cpu_falls_back_on_oom_only(cuda_torch):
+    from open_karaoke_analysis.device import to_device_or_cpu
+
+    model, device = to_device_or_cpu(FakeMovable(FakeOom("oom")), "cuda")
+    assert device == "cpu" and model.device == "cpu"
+    assert "empty_cache" in cuda_torch.calls
+    with pytest.raises(RuntimeError, match="corrupt"):
+        to_device_or_cpu(FakeMovable(RuntimeError("corrupt weights")), "cuda")
+
+
+def test_ladder_drops_traceback_of_stored_oom(cuda_torch):
+    stages = [("a", None), ("b", None)]
+    with pytest.raises(FakeOom) as caught:
+        run_with_oom_fallback(stages, raiser(FakeOom("oom")))
+    # 保持した例外が推論フレームのローカル変数を握らない
+    frames = []
+    tb = caught.value.__traceback__
+    while tb is not None:
+        frames.append(tb.tb_frame.f_code.co_name)
+        tb = tb.tb_next
+    assert "raise_it" not in frames
+
+
+def test_whisper_to_cpu_moves_before_float(cuda_torch):
+    backend = whisper_backend("cuda")
+    order = []
+
+    class Model(FakeWhisper):
+        def to(self, device):
+            order.append(("to", device))
+            return super().to(device)
+
+        def float(self):
+            order.append(("float", self.device))
+            return self
+
+    backend.model = Model()
+    backend.model.transcribe = lambda audio, **kw: (
+        {"text": "ok", "segments": []}
+        if backend.device == "cpu"
+        else (_ for _ in ()).throw(FakeOom("oom"))
+    )
+    backend.transcribe(AUDIO, OPTIONS)
+    assert ("to", "cpu") in order
+    assert order.index(("to", "cpu")) < order.index(("float", "cpu"))

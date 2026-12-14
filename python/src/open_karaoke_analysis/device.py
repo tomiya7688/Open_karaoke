@@ -104,10 +104,37 @@ def run_with_oom_fallback(
         except Exception as error:  # noqa: BLE001 - OOM以外は直ちに再送出する
             if not is_oom(error):
                 raise
+            # tracebackを捨て、失敗した推論のローカルテンソルを次段階まで生かさない。
+            error.__traceback__ = None
             last = error
             release_cuda_cache()
     assert last is not None
     raise last
+
+
+def to_device_or_cpu(model: Any, device: str) -> tuple[Any, str]:
+    """
+    {
+      責務: [to_device_or_cpu: モデルを対象deviceへ転送し、転送中のOOMならCPUへ落とす]
+      処理: [
+        1: model.to(device)を試す,
+        2: OOMならキャッシュ解放して部分転送分ごとCPUへ戻す,
+        3: OOM以外は再送出
+      ]
+      引数: [model: to()を持つモデル, device: cpu/cuda]
+      戻り値: [(モデル, 実際に置いたdevice)]
+      副作用: [OOM時はVRAMキャッシュを解放する]
+      エラー: [OOM以外の例外はそのまま]
+    }
+    """
+    try:
+        return model.to(device), device
+    except Exception as error:  # noqa: BLE001 - OOM以外は直ちに再送出する
+        if device == "cpu" or not is_oom(error):
+            raise
+        error.__traceback__ = None
+        release_cuda_cache()
+        return model.to("cpu"), "cpu"
 
 
 def autocast_context(device: str, half: bool) -> Any:

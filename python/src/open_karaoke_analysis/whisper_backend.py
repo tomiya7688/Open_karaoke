@@ -12,7 +12,7 @@ from pathlib import Path
 from .adapters import AnalysisContext, resolve_artifact
 from .artifact_io import hash_file
 from .contracts import ServiceError
-from .device import run_with_oom_fallback
+from .device import run_with_oom_fallback, to_device_or_cpu
 
 WHISPER_VERSION = "20250625"
 # Digests from openai/whisper's publisher model registry, not arbitrary user URLs.
@@ -148,9 +148,18 @@ class WhisperBackend:
             model = Whisper(ModelDimensions(**checkpoint["dims"]))
             model.load_state_dict(checkpoint["model_state_dict"], strict=True)
             del checkpoint
-            self.device = options["device"]
-            # cudaでは重みを半精度で1回だけ転送する(fp16推論)。CPUはfp32のまま。
-            self.model = (model.half() if self.device == "cuda" else model).to(self.device).eval()
+            device = options["device"]
+            if device == "cuda":
+                # 半精度で1回だけ転送する(fp16推論)。LayerNormはfp32入力のためfp32へ戻す。
+                model = model.half()
+                for module in model.modules():
+                    if isinstance(module, torch.nn.LayerNorm):
+                        module.float()
+            # 転送中のOOMはCPU/fp32へ落として準備を完了する。
+            model, self.device = to_device_or_cpu(model, device)
+            if self.device != device:
+                model = model.float()
+            self.model = model.eval()
             self.half = self.device == "cuda"
         except (RuntimeError, KeyError, TypeError, ValueError) as error:
             raise ServiceError(
@@ -216,7 +225,7 @@ class WhisperBackend:
               戻り値: [None]
             }
             """
-            self.model = self.model.float().to("cpu")
+            self.model = self.model.to("cpu").float()
             self.device, self.half = "cpu", False
 
         stages = [("gpu_fp16", None)]

@@ -14,7 +14,7 @@ from urllib.parse import urljoin, urlsplit
 from .adapters import atomic_json, resolve_artifact
 from .artifact_io import hash_file
 from .contracts import ServiceError
-from .device import autocast_context, run_with_oom_fallback
+from .device import autocast_context, run_with_oom_fallback, to_device_or_cpu
 
 MODEL_ID = "jonatasgrosman/wav2vec2-large-xlsr-53-japanese"
 REVISION = "cf031e020336460d15a417eba710bbc5bb43be9a"
@@ -271,10 +271,11 @@ class JapaneseCtcBackend:
             self.vocabulary = {
                 char.casefold(): index for char, index in vocab.items() if len(char) == 1
             }
-            self.device = options["device"]
-            self.half = self.device == "cuda"
             # モデルは1回だけ対象デバイスへ転送する。fp16はautocastで適用し重みはfp32のまま保つ。
-            self.model = model.eval().to(self.device)
+            # 転送中のOOMはCPUへ落として準備を完了する。
+            model, self.device = to_device_or_cpu(model.eval(), options["device"])
+            self.half = self.device == "cuda"
+            self.model = model
         except (ValueError, RuntimeError, OSError, KeyError) as error:
             raise ServiceError(
                 "model_load_failed", "Could not load the verified alignment model", 503

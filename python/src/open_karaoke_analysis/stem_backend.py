@@ -11,7 +11,7 @@ from pathlib import Path
 from .adapters import AnalysisContext, resolve_artifact
 from .artifact_io import hash_file
 from .contracts import ServiceError
-from .device import autocast_context, run_with_oom_fallback
+from .device import autocast_context, run_with_oom_fallback, to_device_or_cpu
 
 MODEL_ID = "umxhq-vocals"
 WEIGHT_VERSION = "1.0.1"
@@ -156,7 +156,9 @@ class UmxHqBackend:
             n_fft=4096,
             n_hop=1024,
             wiener_win_len=300,
-        ).to(device)
+        )
+        # 転送中のOOMはCPUへ落として準備を完了する。
+        self.model, device = to_device_or_cpu(self.model, device)
         self.model.freeze()
         self.device = device
         self.half = device == "cuda"
@@ -192,6 +194,7 @@ class UmxHqBackend:
               戻り値: [None]
             }
             """
+            self._checkpoint()
             self.split = True
 
         def to_fp32() -> None:
@@ -203,6 +206,7 @@ class UmxHqBackend:
               戻り値: [None]
             }
             """
+            self._checkpoint()
             self.half = False
 
         def to_cpu() -> None:
@@ -214,6 +218,7 @@ class UmxHqBackend:
               戻り値: [None]
             }
             """
+            self._checkpoint()
             self.model = self.model.to("cpu")
             self.device, self.half, self.split = "cpu", False, False
 
@@ -221,6 +226,19 @@ class UmxHqBackend:
         if self.device == "cuda":
             stages += [("split", shrink), ("gpu_fp32", to_fp32), ("cpu_fp32", to_cpu)]
         return run_with_oom_fallback(stages, lambda _stage: self._split_infer(samples))
+
+    def _checkpoint(self) -> None:
+        """
+        {
+          責務: [_checkpoint: 文脈があればキャンセル要求を確認する]
+          処理: [1: contextがあればcheckpointを呼ぶ]
+          引数: []
+          戻り値: [None]
+          エラー: [キャンセル時はcheckpointの例外]
+        }
+        """
+        if self.context is not None:
+            self.context.checkpoint()
 
     def _split_infer(self, samples):
         """
@@ -244,6 +262,7 @@ class UmxHqBackend:
         if self.split and length >= 2 * (SPLIT_CONTEXT + SPLIT_MIN_HALF):
             mid = length // 2
             left = self._infer(samples[: mid + SPLIT_CONTEXT])[:mid]
+            self._checkpoint()
             right = self._infer(samples[mid - SPLIT_CONTEXT :])[SPLIT_CONTEXT:]
             return np.concatenate([left, right], axis=0)
         return self._infer(samples)
