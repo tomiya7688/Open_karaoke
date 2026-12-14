@@ -13,6 +13,16 @@
         ]
       },
       {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/main_sync_guard.py\"; rc=$?; if [ $rc -eq 49 ] || [ $rc -eq 127 ]; then python \"$CLAUDE_PROJECT_DIR/.claude/hooks/main_sync_guard.py\"; rc=$?; fi; exit $rc",
+            "timeout": 30
+          }
+        ]
+      },
+      {
         "matcher": "Agent",
         "hooks": [
           {
