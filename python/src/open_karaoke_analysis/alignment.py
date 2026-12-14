@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .adapters import AnalysisContext, resolve_artifact, validate_adapter_options
 from .alignment_backend import REVISION, JapaneseCtcBackend
@@ -22,6 +22,7 @@ from .alignment_text import (
 )
 from .contracts import ModelInfo, Role, ServiceError
 from .ctc_alignment import align_tokens, frame_samples
+from .device import resolve_device
 
 
 class AlignmentOptions(BaseModel):
@@ -29,7 +30,7 @@ class AlignmentOptions(BaseModel):
     lyrics_artifact: str = Field(min_length=1, max_length=1024)
     reference_lyrics_artifact: str | None = Field(default=None, min_length=1, max_length=1024)
     language: Literal["ja"] = "ja"
-    device: Literal["cpu", "cuda"] = "cpu"
+    device: Literal["auto", "cpu", "cuda"] = Field(default="auto", validate_default=True)
     allow_model_download: bool = True
     unit_kind: Literal["character", "whitespace_word"] = "character"
     min_token_score: float = Field(default=0.05, ge=0, le=1)
@@ -37,6 +38,19 @@ class AlignmentOptions(BaseModel):
     joint_realign: bool = False
     substitute_unsupported: bool = False
     onset_timing: bool = False
+
+    @field_validator("device")
+    @classmethod
+    def resolve_auto_device(cls, value: str) -> str:
+        """
+        {
+          責務: [resolve_auto_device: autoを実デバイス(cuda利用可ならcuda、不可ならcpu)へ解決する]
+          処理: [1: resolve_deviceを呼ぶ]
+          引数: [cls: モデル型, value: 検証済みのdevice指定]
+          戻り値: [cpu または cuda。明示指定はそのまま]
+        }
+        """
+        return resolve_device(value)
 
 
 # 語彙に無い仮名の、発音が同じとみなせる代替(現代仮名遣いで同音)。書記だけが違う。
