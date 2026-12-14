@@ -409,3 +409,70 @@ def test_stems_json_reports_actual_device_after_cpu_fallback(tmp_path):
         backend=FallbackBackend,
     )
     assert meta["model"]["device"] == "cpu"
+
+
+def test_cache_hit_reports_device_stored_at_creation(tmp_path):
+    """
+    {
+      責務: [CPUへ落ちて作られたキャッシュは、同じcuda要求のヒットでもcpuと報告されることを確認],
+      処理: [
+        1: prepareでcpuへ落ちるバックエンドで1回実行,
+        2: 同じcuda要求で再実行,
+        3: ヒットとmodel.deviceを検査する
+      ],
+      引数: [tmp_path: 一時ディレクトリ],
+      戻り値: []
+    }
+    """
+
+    class FallbackBackend(FixtureBackend):
+        """
+        {
+          責務: [FallbackBackend: prepare時にCPUへ落ちたことを模擬する],
+          フィールド: [device: 実際に置いたdevice]
+        }
+        """
+
+        def prepare(self, context, device, niter):
+            """
+            {
+              責務: [prepare: 要求deviceに関わらずcpuへ落ちたことにする],
+              処理: [1: deviceをcpuにする],
+              引数: [context: 解析context, device: 要求device, niter: 反復数],
+              戻り値: []
+            }
+            """
+            self.device = "cpu"
+
+    sf.write(tmp_path / "input.wav", signal(), 48_000, subtype="FLOAT")
+    options = {"chunk_seconds": 2, "overlap_seconds": 1, "device": "cuda"}
+    _paths, first = execute(tmp_path, options=options, backend=FallbackBackend)
+    assert first["cache_hit"] is False and first["model"]["device"] == "cpu"
+    _paths, second = execute(
+        tmp_path, prefix="jobs/test/two", options=options, backend=FallbackBackend
+    )
+    assert second["cache_hit"] is True
+    assert second["model"]["device"] == "cpu"
+
+
+def test_cache_manifest_with_invalid_device_is_miss(tmp_path):
+    """
+    {
+      責務: [manifestのdeviceがcpu/cuda以外なら、キャッシュを信用せず再計算することを確かめる],
+      処理: [
+        1: キャッシュを作る,
+        2: manifestのdeviceを不正値にする,
+        3: 同じ入力で再実行しヒットしないことを検査する
+      ],
+      引数: [tmp_path: 一時ディレクトリ],
+      戻り値: []
+    }
+    """
+    sf.write(tmp_path / "input.wav", signal(48001), 48_000, subtype="FLOAT")
+    _, a = execute(tmp_path)
+    path = tmp_path / "cache/stems/v1" / a["cache_key"] / "cache.json"
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    manifest["device"] = "bogus"
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    _, b = execute(tmp_path, prefix="jobs/test/two")
+    assert b["cache_hit"] is False
