@@ -455,6 +455,87 @@ def test_cache_hit_reports_device_stored_at_creation(tmp_path):
     assert second["model"]["device"] == "cpu"
 
 
+def test_stems_json_reports_device_after_switch_during_separation(tmp_path):
+    """
+    {
+      責務: [分離中にCPUへ切り替わった場合、stems.jsonとmanifestがcpuを記録することを確かめる],
+      処理: [
+        1: prepareではcudaと報告し、vocals中にcpuへ切り替えるバックエンドで実行,
+        2: stems.jsonのmodel.deviceを検査,
+        3: manifestのdeviceを検査
+      ],
+      引数: [tmp_path: 一時ディレクトリ],
+      戻り値: []
+    }
+    """
+
+    class SwitchBackend(FixtureBackend):
+        """
+        {
+          責務: [SwitchBackend: 分離中のOOM切替によるcpuへの移動を模擬する],
+          フィールド: [device: 現在のdevice]
+        }
+        """
+
+        def prepare(self, context, device, niter):
+            """
+            {
+              責務: [prepare: 準備時点ではcudaとして報告する],
+              処理: [1: deviceをcudaにする],
+              引数: [context: 解析context, device: 要求device, niter: 反復数],
+              戻り値: []
+            }
+            """
+            self.device = "cuda"
+
+        def vocals(self, samples):
+            """
+            {
+              責務: [vocals: 推定中にcpuへ切り替えてから結果を返す],
+              処理: [1: deviceをcpuにする, 2: 基底の推定を呼ぶ],
+              引数: [samples: 入力音声],
+              戻り値: [分離結果]
+            }
+            """
+            self.device = "cpu"
+            return super().vocals(samples)
+
+    sf.write(tmp_path / "input.wav", signal(), 48_000, subtype="FLOAT")
+    _paths, meta = execute(
+        tmp_path,
+        options={"chunk_seconds": 2, "overlap_seconds": 1, "device": "cuda"},
+        backend=SwitchBackend,
+    )
+    assert meta["model"]["device"] == "cpu"
+    manifest_path = tmp_path / "cache/stems/v1" / meta["cache_key"] / "cache.json"
+    assert json.loads(manifest_path.read_text(encoding="utf-8"))["device"] == "cpu"
+
+
+def test_cache_manifest_without_device_is_miss(tmp_path):
+    """
+    {
+      責務: [deviceのない旧キャッシュは、CPU退避の有無が不明なので信用せず再計算することを確かめる],
+      処理: [
+        1: キャッシュを作る,
+        2: manifestからdeviceを取り除く,
+        3: 同じ入力で再実行しcache_hitがFalseであることを検査する
+      ],
+      引数: [tmp_path: 一時ディレクトリ],
+      戻り値: []
+    }
+    """
+    sf.write(tmp_path / "input.wav", signal(48001), 48_000, subtype="FLOAT")
+    _, a = execute(tmp_path)
+    path = tmp_path / "cache/stems/v1" / a["cache_key"] / "cache.json"
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    del manifest["device"]
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    calls = FixtureBackend.calls
+    _, b = execute(tmp_path, prefix="jobs/test/two")
+    assert b["cache_hit"] is False
+    assert FixtureBackend.calls > calls
+
+
 def test_cache_manifest_with_invalid_device_is_miss(tmp_path):
     """
     {

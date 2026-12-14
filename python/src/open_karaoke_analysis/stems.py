@@ -81,8 +81,7 @@ def read_cache(path: Path, identity: dict, context: AnalysisContext) -> dict | N
       責務: [キャッシュのmanifestを検証し、実際に計算したdeviceを付けて返す],
       処理: [
         1: identityと各ファイルのsha256・WAV形式を検証,
-        2: manifestのdeviceをcpu/cuda以外なら不一致とする,
-        3: deviceがない旧キャッシュは要求deviceを使う
+        2: manifestのdeviceがない、またはcpu/cuda以外なら不一致(miss)とする
       ],
       引数: [
         path: キャッシュ項目のディレクトリ,
@@ -116,9 +115,9 @@ def read_cache(path: Path, identity: dict, context: AnalysisContext) -> dict | N
             info = inspect_audio(file)
             if info.frames != manifest["audio"]["duration_samples"] or info.subtype != "FLOAT":
                 return None
-        # 転送時のCPU退避を記録するため、保存時のdeviceを使う。
-        # deviceがない旧キャッシュは要求deviceとみなす。
-        stored_device = manifest.get("device", identity["model"]["device"])
+        # 準備時のCPU退避(to_device_or_cpu)で作られた結果を区別するため、保存時のdeviceを使う。
+        # deviceがない旧キャッシュは、CPU退避の有無が分からないため信用せず再計算する。
+        stored_device = manifest.get("device")
         if stored_device not in ("cpu", "cuda"):
             return None
         return {**manifest, "device": stored_device}
@@ -194,7 +193,7 @@ class StemsAdapter:
                 cached = resolve_artifact(context.root, f"cache/stems/v1/{key}")
                 manifest = read_cache(cached, identity, context)
                 hit = manifest is not None
-                # 出力に記録するモデル情報。転送時にCPUへ落ちた場合は実際のdeviceへ差し替える。
+                # 出力に記録するモデル情報。実際のdeviceは分離後に確定させる。
                 reported_model = model
                 if hit:
                     context.report(0.85, "cache_hit")
@@ -203,12 +202,12 @@ class StemsAdapter:
                     reported_model = {**model, "device": manifest["device"]}
                 else:
                     backend.prepare(context, options["device"], options["niter"])
-                    actual_device = getattr(backend, "device", model["device"])
-                    if actual_device != model["device"]:
-                        reported_model = {**model, "device": actual_device}
                     staging = directory / "result"
                     staging.mkdir()
                     audio = separate_audio(snapshot, staging, backend, context, options)
+                    # 分離中のOOM段階でCPUへ落ちるため、分離の完了後に実際のdeviceを読む。
+                    actual_device = getattr(backend, "device", model["device"])
+                    reported_model = {**model, "device": actual_device}
                     hashes = {name: file_sha256(staging / name, context) for name in STEM_FILES}
                     # 実際に動いたdeviceを残し、後のキャッシュヒットで正しく報告できるようにする。
                     manifest = {
@@ -253,7 +252,8 @@ class StemsAdapter:
                             "input_sha256": input_hash,
                             "cache_key": key,
                             "cache_hit": hit,
-                            # この項目がない旧キャッシュは、CPU再計算なしで作られている。
+                            # audioに件数がない場合の既定値。現在の経路ではseparate_audioが件数を
+                            # audioへ必ず入れるため、通常はその値で上書きされる。
                             "cpu_fallback_chunks": 0,
                             **manifest["audio"],
                             "files": dict(zip(("vocals", "accompaniment"), artifacts, strict=True)),

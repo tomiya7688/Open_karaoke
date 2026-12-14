@@ -144,8 +144,9 @@ entry permits caching again. Automatic corruption quarantine and cache GC are de
 
 `cache.json` records the `device` that actually ran (`cpu` or `cuda`), which can differ from the
 requested device after a CPU fallback. The cache key does not change. A hit reports the stored
-device, so `stems.json` shows what produced the stems. Entries without the field keep the requested
-device, because they predate the fallback. Any other value is treated as a cache miss.
+device, so `stems.json` shows what produced the stems. Entries without the field are legacy entries
+whose CPU fallback cannot be known, so they are treated as a cache miss and recomputed; the
+legacy directory is not overwritten, as with a corrupt entry. Any other value is also a miss.
 
 Results are copied, not hardlinked, into the job directory so editing a result cannot
 silently mutate the cache. A final checksum comparison detects changes during copying.
