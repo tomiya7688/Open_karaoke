@@ -93,6 +93,8 @@ class WhisperBackend:
         self.model = None
         self.device = "cpu"
         self.half = False
+        # OOMで縮小したbeamを以降のtranscribe呼出しでも保つ(Noneなら縮小前)。
+        self.beam_cap: int | None = None
 
     def identity(self) -> dict:
         versions = {}
@@ -192,6 +194,8 @@ class WhisperBackend:
         import torch
 
         beam = {"value": options["beam_size"]}
+        if self.beam_cap is not None:
+            beam["value"] = min(beam["value"], self.beam_cap)
 
         def shrink_beam() -> None:
             """
@@ -203,6 +207,7 @@ class WhisperBackend:
             }
             """
             beam["value"] = 1
+            self.beam_cap = 1
 
         def to_fp32() -> None:
             """

@@ -157,11 +157,16 @@ class StemsAdapter:
                 cached = resolve_artifact(context.root, f"cache/stems/v1/{key}")
                 manifest = read_cache(cached, identity, context)
                 hit = manifest is not None
+                # 出力に記録するモデル情報。転送時にCPUへ落ちた場合は実際のdeviceへ差し替える。
+                reported_model = model
                 if hit:
                     context.report(0.85, "cache_hit")
                     source_directory = cached
                 else:
                     backend.prepare(context, options["device"], options["niter"])
+                    actual_device = getattr(backend, "device", model["device"])
+                    if actual_device != model["device"]:
+                        reported_model = {**model, "device": actual_device}
                     staging = directory / "result"
                     staging.mkdir()
                     audio = separate_audio(snapshot, staging, backend, context, options)
@@ -198,7 +203,7 @@ class StemsAdapter:
                         {
                             "format_version": 1,
                             "analysis_version": PIPELINE_VERSION,
-                            "model": model,
+                            "model": reported_model,
                             "options": options,
                             "input_sha256": input_hash,
                             "cache_key": key,

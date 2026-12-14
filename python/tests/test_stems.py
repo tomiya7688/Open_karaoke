@@ -371,3 +371,41 @@ def test_cancelled_job_does_not_start_cpu_retry(tmp_path):
         backend.vocals(np.ones((8, 2), dtype=np.float32))
     assert seen == ["cuda"]
     assert backend.cpu_fallback_chunks == 0
+
+
+def test_stems_json_reports_actual_device_after_cpu_fallback(tmp_path):
+    """
+    {
+      責務: [転送時にCPUへ落ちた場合、stems.jsonのmodel.deviceが実際のdeviceになることを確かめる],
+      処理: [1: prepareでdeviceをcpuへ変えるバックエンドで実行, 2: 記録のdeviceを検証],
+      引数: [tmp_path: 一時ディレクトリ],
+      戻り値: []
+    }
+    """
+
+    class FallbackBackend(FixtureBackend):
+        """
+        {
+          責務: [FallbackBackend: prepare時にCPUへ落ちたことを模擬する],
+          フィールド: [device: 実際に置いたdevice]
+        }
+        """
+
+        def prepare(self, context, device, niter):
+            """
+            {
+              責務: [prepare: 要求deviceに関わらずcpuへ落ちたことにする],
+              処理: [1: deviceをcpuにする],
+              引数: [context: 解析context, device: 要求device, niter: 反復数],
+              戻り値: []
+            }
+            """
+            self.device = "cpu"
+
+    sf.write(tmp_path / "input.wav", signal(), 48_000, subtype="FLOAT")
+    _paths, meta = execute(
+        tmp_path,
+        options={"chunk_seconds": 2, "overlap_seconds": 1, "device": "cuda"},
+        backend=FallbackBackend,
+    )
+    assert meta["model"]["device"] == "cpu"

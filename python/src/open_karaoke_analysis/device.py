@@ -72,6 +72,27 @@ def release_cuda_cache() -> None:
         pass
 
 
+def drop_tracebacks(error: BaseException) -> None:
+    """
+    {
+      責務: [drop_tracebacks: 例外と連鎖例外(__cause__/__context__)のtracebackを捨てる]
+      処理: [1: 例外を起点に連鎖を辿り(循環は訪問済みで止める), 2: 各__traceback__をNoneにする]
+      引数: [error: 保持する予定の例外]
+      戻り値: []
+      副作用: [例外のtracebackが握るフレームのローカル変数(テンソル等)を解放可能にする]
+    }
+    """
+    seen: set[int] = set()
+    pending: list[BaseException | None] = [error]
+    while pending:
+        current = pending.pop()
+        if current is None or id(current) in seen:
+            continue
+        seen.add(id(current))
+        current.__traceback__ = None
+        pending.extend([current.__cause__, current.__context__])
+
+
 def run_with_oom_fallback(
     stages: list[tuple[str, Callable[[], None] | None]],
     run: Callable[[str], T],
@@ -104,8 +125,8 @@ def run_with_oom_fallback(
         except Exception as error:  # noqa: BLE001 - OOM以外は直ちに再送出する
             if not is_oom(error):
                 raise
-            # tracebackを捨て、失敗した推論のローカルテンソルを次段階まで生かさない。
-            error.__traceback__ = None
+            # 連鎖例外を含むtracebackを捨て、失敗した推論のローカルを次段階へ残さない。
+            drop_tracebacks(error)
             last = error
             release_cuda_cache()
     assert last is not None
@@ -132,7 +153,7 @@ def to_device_or_cpu(model: Any, device: str) -> tuple[Any, str]:
     except Exception as error:  # noqa: BLE001 - OOM以外は直ちに再送出する
         if device == "cpu" or not is_oom(error):
             raise
-        error.__traceback__ = None
+        drop_tracebacks(error)
         release_cuda_cache()
         return model.to("cpu"), "cpu"
 

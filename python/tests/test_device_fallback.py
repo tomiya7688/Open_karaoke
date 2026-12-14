@@ -328,12 +328,33 @@ def test_alignment_emissions_fall_back_to_cpu(cuda_torch):
 
 
 class FakeMovable:
-    """cudaへの転送だけOOMになるモデル代役。"""
+    """
+    {
+      責務: [FakeMovable: cudaへの転送だけ指定の例外を出すモデル代役],
+      フィールド: [device: 現在置かれているdevice, error: cuda転送時に送出する例外]
+    }
+    """
 
     def __init__(self, error):
+        """
+        {
+          責務: [__init__: 初期deviceをcpuにし、送出する例外を保持する],
+          処理: [1: deviceとerrorを設定する],
+          引数: [error: cuda転送時に送出する例外],
+          戻り値: []
+        }
+        """
         self.device, self.error = "cpu", error
 
     def to(self, device):
+        """
+        {
+          責務: [to: 転送を模擬し、cudaなら部分転送後に例外を送出する],
+          処理: [1: cudaならdeviceを更新して例外送出, 2: それ以外はdeviceを更新して自身を返す],
+          引数: [device: 転送先device],
+          戻り値: [自身(cuda以外の場合)]
+        }
+        """
         if device == "cuda":
             self.device = "cuda"  # 部分転送を再現する
             raise self.error
@@ -342,6 +363,14 @@ class FakeMovable:
 
 
 def test_to_device_or_cpu_falls_back_on_oom_only(cuda_torch):
+    """
+    {
+      責務: [転送中のOOMだけCPUへ落とし、OOM以外は再送出することを確かめる],
+      処理: [1: OOMでcpuへ戻りキャッシュ解放を確認, 2: 非OOMは再送出を確認],
+      引数: [cuda_torch: cuda可のtorchモック],
+      戻り値: []
+    }
+    """
     from open_karaoke_analysis.device import to_device_or_cpu
 
     model, device = to_device_or_cpu(FakeMovable(FakeOom("oom")), "cuda")
@@ -352,6 +381,14 @@ def test_to_device_or_cpu_falls_back_on_oom_only(cuda_torch):
 
 
 def test_ladder_drops_traceback_of_stored_oom(cuda_torch):
+    """
+    {
+      責務: [保持するOOM例外が推論フレームを握らないことを確かめる],
+      処理: [1: 全段階OOMで例外を得る, 2: tracebackに推論関数が無いことを確認],
+      引数: [cuda_torch: cuda可のtorchモック],
+      戻り値: []
+    }
+    """
     stages = [("a", None), ("b", None)]
     with pytest.raises(FakeOom) as caught:
         run_with_oom_fallback(stages, raiser(FakeOom("oom")))
@@ -365,15 +402,46 @@ def test_ladder_drops_traceback_of_stored_oom(cuda_torch):
 
 
 def test_whisper_to_cpu_moves_before_float(cuda_torch):
+    """
+    {
+      責務: [CPU段階でto(cpu)がfloat化より先に呼ばれることを確かめる],
+      処理: [1: 呼出し順を記録するモデルで推論, 2: 順序を検証],
+      引数: [cuda_torch: cuda可のtorchモック],
+      戻り値: []
+    }
+    """
     backend = whisper_backend("cuda")
     order = []
 
     class Model(FakeWhisper):
+        """
+        {
+          責務: [Model: to/floatの呼出し順を記録するWhisper代役],
+          フィールド: [FakeWhisperと同じ]
+        }
+        """
+
         def to(self, device):
+            """
+            {
+              責務: [to: 呼出しを記録して転送する],
+              処理: [1: 記録, 2: 親のtoを呼ぶ],
+              引数: [device: 転送先device],
+              戻り値: [自身]
+            }
+            """
             order.append(("to", device))
             return super().to(device)
 
         def float(self):
+            """
+            {
+              責務: [float: 呼出しを記録する],
+              処理: [1: 現在deviceとともに記録],
+              引数: [],
+              戻り値: [自身]
+            }
+            """
             order.append(("float", self.device))
             return self
 
@@ -386,3 +454,40 @@ def test_whisper_to_cpu_moves_before_float(cuda_torch):
     backend.transcribe(AUDIO, OPTIONS)
     assert ("to", "cpu") in order
     assert order.index(("to", "cpu")) < order.index(("float", "cpu"))
+
+
+def test_ladder_drops_chained_exception_tracebacks(cuda_torch):
+    """
+    {
+      責務: [連鎖例外(__context__/__cause__)のtracebackも捨てられることを確かめる],
+      処理: [1: 内部例外を原因にしたOOMを全段階で送出, 2: 連鎖側のtracebackがNoneか確認],
+      引数: [cuda_torch: cuda可のtorchモック],
+      戻り値: []
+    }
+    """
+
+    def run(_stage):
+        try:
+            raise ValueError("inner")
+        except ValueError as inner:
+            raise FakeOom("oom") from inner
+
+    with pytest.raises(FakeOom) as caught:
+        run_with_oom_fallback([("a", None), ("b", None)], run)
+    assert caught.value.__cause__.__traceback__ is None
+
+
+def test_whisper_beam_shrink_persists_across_calls(cuda_torch):
+    """
+    {
+      責務: [OOMで縮小したbeamが次のtranscribe呼出しにも引き継がれることを確かめる],
+      処理: [1: 1回目でbeam5->1へ縮小, 2: 2回目の最初の試行がbeam1か確認],
+      引数: [cuda_torch: cuda可のtorchモック],
+      戻り値: []
+    }
+    """
+    backend = whisper_backend("cuda")
+    backend.transcribe(AUDIO, OPTIONS)
+    backend.model.calls.clear()
+    backend.transcribe(AUDIO, OPTIONS)
+    assert backend.model.calls[0][2] == 1
