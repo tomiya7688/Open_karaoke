@@ -80,7 +80,8 @@ def main():
             "permissionDecisionReason": DENY_REASON,
         }
     }
-    sys.stdout.write(json.dumps(output, ensure_ascii=False) + "\n")
+    # ASCIIだけのJSONにして Windows の cp932 出力で壊れないようにする
+    sys.stdout.write(json.dumps(output) + "\n")
     return 0
 
 
