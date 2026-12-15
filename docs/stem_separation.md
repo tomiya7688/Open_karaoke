@@ -142,6 +142,12 @@ a complete entry. Each hit validates checksums and actual WAV format/sample coun
 A corrupt entry is recomputed without overwriting the corrupt directory; removing that
 entry permits caching again. Automatic corruption quarantine and cache GC are deferred.
 
+`cache.json` records the `device` that actually ran (`cpu` or `cuda`), which can differ from the
+requested device after a CPU fallback. The cache key does not change. A hit reports the stored
+device, so `stems.json` shows what produced the stems. Entries without the field are legacy entries
+whose CPU fallback cannot be known, so they are treated as a cache miss and recomputed; the
+legacy directory is not overwritten, as with a corrupt entry. Any other value is also a miss.
+
 Results are copied, not hardlinked, into the job directory so editing a result cannot
 silently mutate the cache. A final checksum comparison detects changes during copying.
 A crash can leave orphan staging/output directories. Directory publication is not a

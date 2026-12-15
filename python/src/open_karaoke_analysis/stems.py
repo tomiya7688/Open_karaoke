@@ -76,6 +76,21 @@ def cache_key(identity: dict) -> str:
 
 
 def read_cache(path: Path, identity: dict, context: AnalysisContext) -> dict | None:
+    """
+    {
+      責務: [キャッシュのmanifestを検証し、実際に計算したdeviceを付けて返す],
+      処理: [
+        1: identityと各ファイルのsha256・WAV形式を検証,
+        2: manifestのdeviceがない、またはcpu/cuda以外なら不一致(miss)とする
+      ],
+      引数: [
+        path: キャッシュ項目のディレクトリ,
+        identity: 今回の要求から作ったidentity,
+        context: 解析context
+      ],
+      戻り値: [検証済みmanifestのコピー(deviceを含む)。不一致や破損はNone]
+    }
+    """
     from .stem_audio import inspect_audio
 
     if not path.is_dir():
@@ -100,7 +115,12 @@ def read_cache(path: Path, identity: dict, context: AnalysisContext) -> dict | N
             info = inspect_audio(file)
             if info.frames != manifest["audio"]["duration_samples"] or info.subtype != "FLOAT":
                 return None
-        return manifest
+        # 準備時のCPU退避(to_device_or_cpu)で作られた結果を区別するため、保存時のdeviceを使う。
+        # deviceがない旧キャッシュは、CPU退避の有無が分からないため信用せず再計算する。
+        stored_device = manifest.get("device")
+        if stored_device not in ("cpu", "cuda"):
+            return None
+        return {**manifest, "device": stored_device}
     except ServiceError as error:
         if error.detail.code == "invalid_path":
             raise  # Never treat a symlink escape as an ordinary cache miss.
@@ -124,6 +144,22 @@ class StemsAdapter:
         return validate_adapter_options(StemOptions, options, "Invalid stem separation options")
 
     def analyze(self, context: AnalysisContext, options: dict[str, Any]) -> list[str]:
+        """
+        {
+          責務: [音源を分離し、キャッシュ経由で結果とstems.jsonを公開する],
+          処理: [
+            1: 入力を検証してスナップショットを作る,
+            2: キャッシュを検索し、ヒットなら保存deviceを報告する,
+            3: 未ヒットなら推定し実際のdeviceをmanifestへ記録する,
+            4: 結果を出力へコピーして記録する
+          ],
+          引数: [
+            context: 解析context(入力・出力先・進捗・中止要求),
+            options: 検証前の分離オプション
+          ],
+          戻り値: [公開したファイルの相対パス一覧(vocals.wav、accompaniment.wav、stems.json)]
+        }
+        """
         if context.input_path is None:
             raise ServiceError(
                 "input_required", "Stem separation requires a normalized audio artifact"
@@ -157,21 +193,29 @@ class StemsAdapter:
                 cached = resolve_artifact(context.root, f"cache/stems/v1/{key}")
                 manifest = read_cache(cached, identity, context)
                 hit = manifest is not None
-                # 出力に記録するモデル情報。転送時にCPUへ落ちた場合は実際のdeviceへ差し替える。
+                # 出力に記録するモデル情報。実際のdeviceは分離後に確定させる。
                 reported_model = model
                 if hit:
                     context.report(0.85, "cache_hit")
                     source_directory = cached
+                    # キャッシュ作成時に実際に動いたdeviceを報告し、要求deviceで上書きしない。
+                    reported_model = {**model, "device": manifest["device"]}
                 else:
                     backend.prepare(context, options["device"], options["niter"])
-                    actual_device = getattr(backend, "device", model["device"])
-                    if actual_device != model["device"]:
-                        reported_model = {**model, "device": actual_device}
                     staging = directory / "result"
                     staging.mkdir()
                     audio = separate_audio(snapshot, staging, backend, context, options)
+                    # 分離中のOOM段階でCPUへ落ちるため、分離の完了後に実際のdeviceを読む。
+                    actual_device = getattr(backend, "device", model["device"])
+                    reported_model = {**model, "device": actual_device}
                     hashes = {name: file_sha256(staging / name, context) for name in STEM_FILES}
-                    manifest = {"identity": identity, "audio": audio, "sha256": hashes}
+                    # 実際に動いたdeviceを残し、後のキャッシュヒットで正しく報告できるようにする。
+                    manifest = {
+                        "identity": identity,
+                        "audio": audio,
+                        "sha256": hashes,
+                        "device": actual_device,
+                    }
                     atomic_json(staging / "cache.json", manifest)
                     context.checkpoint()
                     # A reader never sees half a cache entry; existing entries are immutable.
@@ -208,7 +252,8 @@ class StemsAdapter:
                             "input_sha256": input_hash,
                             "cache_key": key,
                             "cache_hit": hit,
-                            # この項目がない旧キャッシュは、CPU再計算なしで作られている。
+                            # audioに件数がない場合の既定値。現在の経路ではseparate_audioが件数を
+                            # audioへ必ず入れるため、通常はその値で上書きされる。
                             "cpu_fallback_chunks": 0,
                             **manifest["audio"],
                             "files": dict(zip(("vocals", "accompaniment"), artifacts, strict=True)),
