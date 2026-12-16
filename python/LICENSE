@@ -1,0 +1,89 @@
+Open_karaoke Personal Use License (Interim)
+
+Copyright (c) 2026 Tomiya. All rights reserved.
+
+This license applies to the Open_karaoke project source code, documents and
+other materials in this repository (the "Software") from the date this
+version is published until the Software's product release is declared
+complete, and to any copy of the Software you have received under it. It
+replaces the Apache License 2.0 for the Software from that date. Versions
+of the Software released before that date remain under the terms they were
+released under.
+
+1. Personal use grant
+
+   Subject to these terms, you may view, download, run, study, and modify
+   the Software for your own personal, non-commercial use.
+
+   "Personal, non-commercial use" means use by an individual for their own
+   purposes that is not intended for, and does not generate, commercial
+   advantage or monetary compensation. Use for paid or advertising-supported
+   activity, for a business, or for an organization's operations is not
+   personal use.
+
+   For personal use, you may make copies of the Software on devices and
+   storage that you own or control, such as backups and transfers between
+   your own devices. Keeping a private repository that only you can access
+   is also permitted. Sharing copies with other people, or with any service
+   that other people can access, is not.
+
+2. Restrictions
+
+   Without prior written permission from the copyright holder, you may not:
+
+   a. redistribute the Software or any modified version of it, in source or
+      binary form, including by uploading it to any public or private
+      service, mirror, or package index;
+   b. distribute, host, or make available any build of the Software to other
+      people;
+   c. use the Software for commercial purposes, including in a store, a paid
+      service, or a paid product;
+   d. sublicense, sell, or rent the Software.
+
+   Requests for any of the above are handled by consultation with the
+   copyright holder. Consultation does not guarantee permission. Until a
+   written permission is given, the restrictions in this section apply.
+
+3. Contributions
+
+   Contributions to the Software are accepted under these same terms. The
+   contribution channel is a pull request to this repository. Submitting a
+   pull request does not itself permit you to redistribute the Software or
+   any version of it outside the repository; the restrictions in section 2
+   still apply. By submitting a contribution, you represent that you have
+   the right to submit it, that it does not include material you have no
+   right to use, and that it does not include third-party material unless
+   that material's license permits it. You grant the copyright holder the
+   right to use, modify, distribute, and relicense that contribution as part
+   of the Software, including under a license different from this one.
+
+4. Third-party components
+
+   Third-party components used by the Software remain under their own
+   licenses. Those licenses apply to them as stated in the repository's
+   third-party notices. Nothing in this license restricts rights you have
+   under those licenses.
+
+5. Content not included
+
+   This license does not grant rights to songs, recordings, lyrics, scores,
+   or other content that you load into the Software. You are responsible for
+   obtaining the rights needed for that content.
+
+6. Changes to this license
+
+   The copyright holder may change the license for future versions of the
+   Software, and changes may be significant. A change does not revoke rights
+   you already have under the version you received, except as that version
+   itself allows.
+
+7. No warranty
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. TO THE MAXIMUM
+   EXTENT PERMITTED BY APPLICABLE LAW, THE COPYRIGHT HOLDER IS NOT LIABLE FOR
+   ANY CLAIM, DAMAGES, OR OTHER LIABILITY ARISING FROM, OUT OF, OR IN
+   CONNECTION WITH THE SOFTWARE OR ITS USE. Nothing in this license excludes
+   or limits any liability or right that cannot be excluded or limited under
+   applicable law.

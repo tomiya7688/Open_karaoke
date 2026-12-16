@@ -2,7 +2,7 @@
 
 ## Project license
 
-Open_karaoke のプロジェクト本体は **Apache License 2.0** で提供する。
+Open_karaoke のプロジェクト本体は **Open_karaoke Personal Use License（暫定）** で提供する。全文は [LICENSE](../LICENSE) を参照する。 `python/LICENSE` は同じ本文の複製で、Python配布物（wheel/sdist）に同梱する。LICENSEを変更したら両方を同じ内容にする。
 
 対象には、原則としてこのリポジトリで開発する以下を含む。
 
@@ -12,7 +12,7 @@ Open_karaoke のプロジェクト本体は **Apache License 2.0** で提供す�
 - 公開SDK / Plugin API
 - プロジェクト独自の補助ツール
 
-Apache-2.0 により、商用利用、店舗利用、改変、再配布を許可する。
+個人利用（非商用）での閲覧・実行・改変を許可する。再配布、公開配布、商用利用、店舗利用、サブライセンスは、事前の協議と書面による許可が必要であり、許可を得るまで行わない。製品版の完成を宣言した時点で、ライセンスを改めて定める。
 
 ## Scope of this policy
 
@@ -113,7 +113,7 @@ Core（`core/src/ffmpeg_bundle.rs`、Issue #39 slice 39.3）は同梱 `tools/ffm
 
 ## Music, lyrics, and user content
 
-Open_karaoke本体のApache-2.0ライセンスは、ユーザーが読み込む楽曲、録音物、歌詞、譜面等の権利を許諾するものではない。
+Open_karaoke本体の暫定ライセンスは、ユーザーが読み込む楽曲、録音物、歌詞、譜面等の権利を許諾するものではない。
 
 店舗利用、複製、加工、保存、公衆送信、演奏等に必要な権利処理は、使用するコンテンツと利用形態に応じて別途必要になる。
 

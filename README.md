@@ -2,7 +2,7 @@
 
 ローカルの原曲から、カラオケ用伴奏・歌詞・譜面を生成し、マイク入力、音程表示、採点まで行うことを目標とするオープンソースカラオケソフトです。
 
-**License: Apache-2.0**
+**License: Open_karaoke Personal Use License（暫定）— 個人利用のみ。再配布は要相談**
 
 ## 現在どこまで使えるか
 
@@ -47,7 +47,7 @@ Open_karaoke/
 ├─ Cargo.toml                Rust workspace
 ├─ AI_CONTEXT.md             AI開発時の入口
 ├─ AGENTS.md                 AI/Agent向けリポジトリ指示
-├─ LICENSE                   Apache License 2.0
+├─ LICENSE                   Open_karaoke Personal Use License（暫定）
 └─ THIRD_PARTY_NOTICES.md    公式配布物の第三者ライセンス台帳
 ```
 
@@ -163,7 +163,7 @@ Windowsでのセットアップ・ビルド方法は [Development](docs/developm
 ### 品質・ライセンス・調査
 
 - [Testing / CI](docs/testing.md) — 機能ごとのEvaluatorと回帰検出
-- [Licensing Policy](docs/licensing.md) — Apache-2.0、公式配布物、MOD/モデルの扱い
+- [Licensing Policy](docs/licensing.md) — 暫定の個人利用ライセンス、公式配布物、MOD/モデルの扱い
 - [Research](docs/research.md) — 既存プロジェクト・既存手法の調査
 - [Third-Party Notices](THIRD_PARTY_NOTICES.md) — 公式配布物の第三者依存ライセンス
 
@@ -181,12 +181,12 @@ Agent固有のルールは [AGENTS.md](AGENTS.md) にあります。
 
 ## ライセンス
 
-Open_karaoke本体は **Apache License 2.0** です。
+Open_karaoke本体は **Open_karaoke Personal Use License（暫定）** です。個人利用は可能です。製品版の完成を宣言するまでの間、再配布と商用利用には、事前の協議と書面による許可が必要です。ライセンスは今後変わる可能性が大きいです。
 公式配布物に含めるライブラリ・モデル・重みは、商用利用および必要な再配布条件を確認したものだけを採用します。
 ユーザーが後から追加するMOD / Plugin / AIモデルは公式ライセンス審査の対象外です。
 詳細は [Licensing Policy](docs/licensing.md) を参照してください。
 
 ## コンテンツの権利
 
-Open_karaokeのApache-2.0ライセンスは、ユーザーが読み込む楽曲・録音物・歌詞・譜面等の利用権を付与するものではありません。
+Open_karaokeのライセンスは、ユーザーが読み込む楽曲・録音物・歌詞・譜面等の利用権を付与するものではありません。
 利用するコンテンツと利用形態に応じて、必要な権利処理は別途必要です。
