@@ -3,6 +3,7 @@ name = "open-karaoke-core"
 version = "0.1.0"
 edition = "2024"
 license = "LicenseRef-Open-Karaoke-Personal-Use-Interim"
+license-file = "../LICENSE"
 
 [dependencies]
 axum = "0.8"
