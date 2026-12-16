@@ -2,7 +2,7 @@
 
 ## Project license
 
-Open_karaoke のプロジェクト本体は **Open_karaoke Personal Use License（暫定）** で提供する。全文は [LICENSE](../LICENSE) を参照する。
+Open_karaoke のプロジェクト本体は **Open_karaoke Personal Use License（暫定）** で提供する。全文は [LICENSE](../LICENSE) を参照する。 `python/LICENSE` は同じ本文の複製で、Python配布物（wheel/sdist）に同梱する。LICENSEを変更したら両方を同じ内容にする。
 
 対象には、原則としてこのリポジトリで開発する以下を含む。
 

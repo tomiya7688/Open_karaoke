@@ -33,10 +33,13 @@ released under.
 
 3. Contributions
 
-   Contributions to the Software are accepted under these same terms. By
-   submitting a contribution, you grant the copyright holder the right to
-   use, modify, distribute, and relicense that contribution as part of the
-   Software, including under a license different from this one.
+   Contributions to the Software are accepted under these same terms. The
+   contribution channel is a pull request to this repository. Submitting a
+   pull request does not itself permit you to redistribute the Software or
+   any version of it outside the repository; the restrictions in section 2
+   still apply. By submitting a contribution, you grant the copyright holder
+   the right to use, modify, distribute, and relicense that contribution as
+   part of the Software, including under a license different from this one.
 
 4. Third-party components
 
