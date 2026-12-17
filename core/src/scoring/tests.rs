@@ -664,6 +664,26 @@ fn custom_weights_change_only_the_total() {
 }
 
 /// {
+///   責務: [`weights_with_a_non_finite_sum_are_rejected`: 個々の重みが有限でも合計が inf になる設定を拒否することを検証するテスト]
+///   処理: [1: 合計が overflow する重みの設定を組み立てる, 2: validate が Err を返すことを確認する]
+///   引数: []
+///   戻り値: []
+/// }
+#[test]
+fn weights_with_a_non_finite_sum_are_rejected() {
+    let config = ScoringConfig {
+        weights: ScoringWeights {
+            pitch: 1e308,
+            timing: 1e308,
+            coverage: 0.0,
+            stability: 0.0,
+        },
+        ..ScoringConfig::default()
+    };
+    assert!(config.validate().is_err());
+}
+
+/// {
 ///   責務: [`frames_outside_the_timeline_are_counted_not_scored`: 譜面の時間範囲外のフレームが数えられるだけで採点されないことを検証するテスト]
 ///   処理: [1: 入力を組み立てる, 2: 実行して期待値と比較する]
 ///   引数: []

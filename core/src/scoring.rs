@@ -193,10 +193,16 @@ impl ScoringConfig {
         }
         let w = self.weights;
         let parts = [w.pitch, w.timing, w.coverage, w.stability];
+        // 合計が overflow すると inf になり、総合点が NaN になるため合計の有限性も検証する。
+        let weight_sum: f64 = parts.iter().sum();
         if parts.iter().any(|part| !part.is_finite() || *part < 0.0)
-            || parts.iter().sum::<f64>() <= 0.0
+            || !weight_sum.is_finite()
+            || weight_sum <= 0.0
         {
-            return invalid("weights", "must be finite, non-negative and not all zero");
+            return invalid(
+                "weights",
+                "must be finite, non-negative, not all zero, and have a finite sum",
+            );
         }
         if !valid_label(&self.calibration_version) {
             return invalid("calibration_version", "must be 1..=64 visible ASCII chars");
