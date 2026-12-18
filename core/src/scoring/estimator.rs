@@ -160,13 +160,13 @@ pub struct YinEstimator {
 impl YinEstimator {
     /// {
     ///   責務: [new: 設定を検証し、解析bufferを事前確保する]
-    ///   処理: [1: F0範囲・窓・閾値を検証する, 2: lag範囲を求める, 3: bufferを確保する]
+    ///   処理: [1: F0範囲・窓・閾値を検証する, 2: lag範囲を求める, 3: hopが積分窓を超えないことを検証する, 4: 1秒あたりの積和回数が1e9以下か検証する, 5: bufferを確保する]
     ///   引数: [config: YIN設定]
     ///   戻り値: [`Result<Self, EstimatorError>`: 推定器]
     /// }
     ///
     /// # Errors
-    /// Returns `EstimatorError::InvalidConfig` naming the first invalid field.
+    /// Returns `EstimatorError::InvalidConfig` naming the first invalid field, including a hop longer than the window or a per-second cost above 1e9.
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // lags are validated to 1..=4800.
     pub fn new(config: YinConfig) -> Result<Self, EstimatorError> {
         let invalid = |field, reason| Err(EstimatorError::InvalidConfig { field, reason });
@@ -196,6 +196,20 @@ impl YinEstimator {
             return invalid(
                 "integration_samples",
                 "must cover one period of min_f0_hz and be at most 48000",
+            );
+        }
+        // hopが窓より長いとbufferが全消去され、frame間隔がhopと食い違う。
+        if config.hop_samples as usize > integration {
+            return invalid("hop_samples", "must not exceed integration_samples");
+        }
+        // 1秒あたりのYIN積和回数（frame数 * 窓 * tau_max）の上限。
+        let cost = u64::from(SONG_SAMPLE_RATE / config.hop_samples)
+            .checked_mul(integration as u64)
+            .and_then(|v| v.checked_mul(tau_max as u64));
+        if cost.is_none_or(|c| c > 1_000_000_000) {
+            return invalid(
+                "integration_samples",
+                "per-second YIN cost exceeds 1e9; raise hop_samples or lower integration_samples",
             );
         }
         Ok(Self {

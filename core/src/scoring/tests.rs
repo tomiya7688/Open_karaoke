@@ -1175,6 +1175,47 @@ fn yin_rejects_invalid_configuration() {
 }
 
 /// {
+///   責務: [`yin_rejects_hop_longer_than_window_and_overloaded_cost`: hopが窓を超える設定と過負荷設定を拒否し、境界と既定値は通すことを検証するテスト]
+///   処理: [1: 不正設定を組み立てる, 2: 拒否された項目名を比較する, 3: 境界と既定値が通ることを確認する]
+///   引数: []
+///   戻り値: []
+/// }
+#[test]
+fn yin_rejects_hop_longer_than_window_and_overloaded_cost() {
+    use super::estimator::EstimatorError;
+    let hop = YinConfig {
+        hop_samples: 2_000,
+        ..YinConfig::default()
+    };
+    assert!(matches!(
+        YinEstimator::new(hop),
+        Err(EstimatorError::InvalidConfig {
+            field: "hop_samples",
+            ..
+        })
+    ));
+    let heavy = YinConfig {
+        min_f0_hz: 10.0,
+        hop_samples: 480,
+        integration_samples: 4_800,
+        ..YinConfig::default()
+    };
+    assert!(matches!(
+        YinEstimator::new(heavy),
+        Err(EstimatorError::InvalidConfig {
+            field: "integration_samples",
+            ..
+        })
+    ));
+    let boundary = YinConfig {
+        hop_samples: 1_024,
+        ..YinConfig::default()
+    };
+    assert!(YinEstimator::new(boundary).is_ok());
+    assert!(YinEstimator::new(YinConfig::default()).is_ok());
+}
+
+/// {
 ///   責務: [`microphone_to_score_pipeline_scores_a_synthetic_sine`: マイク入力から採点までの流れが合成正弦波で通ることを検証するテスト]
 ///   処理: [1: 入力を組み立てる, 2: 実行して期待値と比較する]
 ///   引数: []

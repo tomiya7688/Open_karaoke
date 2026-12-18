@@ -79,3 +79,4 @@
 - 採点スロットは曲の sample 位置で決まり、`begin_epoch` では消さない。時計の再同期（epoch 切替）後も、すでに歌った位置の結果は残り、同じ位置を歌い直すと後のフレームで上書きする（最新優先）。`accepted` は上書きを含む受理したフレーム数である
 - 譜面の終端（最後のノートの終わり＋タイミング窓）は半開区間で、終端ちょうどのフレームは `OutsideTimeline` として数える
 - 閾値の組（`*_full_credit_*` と `*_zero_credit_*`）は `validate` が「full < zero」を強制するため、`linear_credit` でゼロ除算は起きない
+- YIN 推定器（#154）は設定を次の2点で拒否する。(1) `hop_samples` が `integration_samples` を超えると拒否する。hop が窓より長いと buffer が全消去され、frame の間隔が hop と食い違うため。(2) 1秒あたりの積和回数 `(48000 / hop) * integration * tau_max` が 1e9 を超えると拒否する。既定値（hop 480、integration 1024、最低 65 Hz）は約 7.6e7 で、上限はその10倍強。10 Hz の最低音と hop 480 の組のような過負荷だけを止める。上限値は実機の計測で見直す（未検証）
