@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace OpenKaraoke.Client;
 
 /// {
@@ -24,7 +26,8 @@ public sealed record ScoreEligibilityInfo(string Kind, string? Reason = null);
 ///     ClockQuality: 提示位置の時刻品質,
 ///     DurationSamples: 曲の長さ(sample),
 ///     ScoringMode / ScoreEligibility: 採点の扱い,
-///     ErrorCode: 失敗理由, StaleRejections: Coreが除外した古い観測数
+///     ErrorCode: 失敗理由, StaleRejections: Coreが除外した古い観測数,
+///     LiveScore: 音程・採点の現在値(省略・nullなら無し)
 ///   ]
 ///   補足: [GUIは再生時計も採点も所有しない。この値を描くだけに使う]
 /// }
@@ -32,7 +35,8 @@ public sealed record KaraokeSessionSnapshot(
     Guid SessionId, Guid CoreInstanceId, Guid SongId, string State,
     ulong StateRevision, ulong TransportEpoch, ulong PositionSongSample, string PositionSource,
     ClockQualityInfo ClockQuality, ulong DurationSamples, string ScoringMode,
-    ScoreEligibilityInfo ScoreEligibility, string? ErrorCode, ulong StaleRejections)
+    ScoreEligibilityInfo ScoreEligibility, string? ErrorCode, ulong StaleRejections,
+    LiveScoreInfo? LiveScore = null)
 {
     /// <summary>これ以上遷移しない状態か。</summary>
     public bool IsTerminal => State is "finished" or "stopped" or "failed";
@@ -57,6 +61,40 @@ public sealed record KaraokeSessionSnapshot(
         return this;
     }
 }
+
+/// {
+///   責務: [LiveFrameInfo: 最新の音程frame(Core由来)。精度は主張せず、表示の参考にだけ使う]
+///   フィールド: [
+///     Outcome: accepted | pre_roll | stale_epoch_dropped | outside_timeline,
+///     F0Hz: 有声なら基本周波数(Hz)。無声ならnull,
+///     TargetMidiNote: 採点対象のノート(休符・採点外はnull),
+///     CentError: 目標との誤差cent(無声・低信頼・採点外はnull),
+///     FreshSamples: 新規に加点したsample数
+///   ]
+///   補足: [Coreの応答frameには時刻(sample)が無い。時刻はセッションのposition_song_sampleで読む]
+/// }
+public sealed record LiveFrameInfo(
+    string Outcome,
+    [property: JsonPropertyName("f0_hz")] double? F0Hz = null,
+    int? TargetMidiNote = null,
+    double? CentError = null,
+    ulong FreshSamples = 0);
+
+/// {
+///   責務: [LiveScoreInfo: 音程・採点の現在値(Core由来)。GET karaoke-sessions/{id} の live_score の写し]
+///   フィールド: [
+///     Status: unavailable | active | finished,
+///     Eligible: 採点結果を得られる状態か,
+///     Reason: unavailableの理由コード(無ければnull),
+///     LatestFrame: 最新の音程frame(無ければnull)
+///   ]
+///   補足: [resultは表示で使わないため読まない。GUIは資格や採点を判定せず、値をそのまま描く]
+/// }
+public sealed record LiveScoreInfo(
+    string Status,
+    bool Eligible,
+    string? Reason = null,
+    LiveFrameInfo? LatestFrame = null);
 
 /// {
 ///   責務: [KaraokeCommandBody: 送るコマンド1件の内容]
