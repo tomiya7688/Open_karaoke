@@ -86,15 +86,17 @@ public sealed record LiveFrameInfo(
 ///     Status: unavailable | active | finished,
 ///     Eligible: 採点結果を得られる状態か,
 ///     Reason: unavailableの理由コード(無ければnull),
-///     LatestFrame: 最新の音程frame(無ければnull)
+///     LatestFrame: 最新の音程frame(無ければnull),
+///     Result: finished後の採点結果(未取得はnull。表示用の集計だけを読む)
 ///   ]
-///   補足: [resultは表示で使わないため読まない。GUIは資格や採点を判定せず、値をそのまま描く]
+///   補足: [GUIは資格や採点を判定せず、値をそのまま描く]
 /// }
 public sealed record LiveScoreInfo(
     string Status,
     bool Eligible,
     string? Reason = null,
-    LiveFrameInfo? LatestFrame = null);
+    LiveFrameInfo? LatestFrame = null,
+    LiveResultInfo? Result = null);
 
 /// {
 ///   責務: [KaraokeCommandBody: 送るコマンド1件の内容]
