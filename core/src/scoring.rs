@@ -533,6 +533,7 @@ pub struct ScoreResult {
 ///     `score_data`: 譜面の版
 ///     notes: 開始順に並べた重なりのないノート
 ///     slots: hop幅ごとの最新frame（構築時に確保）
+///     `timeline_end_sample`: 譜面終端（最後のノート終端+timing窓）。半開区間の上端で、補正後サンプルがこれ以上なら範囲外
 ///     epoch: 受け付けるtransport epoch
 ///     counters: frame件数
 ///   ]
@@ -545,6 +546,7 @@ pub struct ScoringSession {
     score_data: ScoreDataVersion,
     notes: Vec<TargetNote>,
     slots: Vec<Slot>,
+    timeline_end_sample: u64,
     epoch: ClockEpoch,
     counters: FrameCounters,
 }
@@ -613,9 +615,8 @@ impl ScoringSession {
         }
         let last_end = targets.iter().map(|note| note.end).max().unwrap_or(0);
         let hop = u64::from(config.frame_hop_samples);
-        let slots = last_end
-            .checked_add(config.timing_window_samples)
-            .map_or(u64::MAX, |end| end.div_ceil(hop));
+        let timeline_end = last_end.checked_add(config.timing_window_samples);
+        let slots = timeline_end.map_or(u64::MAX, |end| end.div_ceil(hop));
         if slots > MAX_TIMELINE_SLOTS {
             return Err(ScoringError::TimelineTooLong {
                 slots,
@@ -635,6 +636,8 @@ impl ScoringSession {
             },
             notes: targets,
             slots: vec![Slot::Empty; slot_count],
+            // slots が MAX_TIMELINE_SLOTS 以下なら加算は成功済み
+            timeline_end_sample: timeline_end.unwrap_or(u64::MAX),
             epoch,
             counters: FrameCounters::default(),
         })
@@ -688,7 +691,7 @@ impl ScoringSession {
     ///   処理: [
     ///     1: 旧epochなら数えて捨て、未来epochは拒否する
     ///     2: F0と信頼度を検証する
-    ///     3: 採点遅延補正を加えpre-roll/timeline外を判別する
+    ///     3: 採点遅延補正を加えpre-roll/timeline外（終端サンプル以上は半開区間として範囲外）を判別する
     ///     4: slotを上書きし、該当ノートとの誤差を返す
     ///   ]
     ///   引数: [frame: song timeline上のF0 frame]
@@ -738,7 +741,9 @@ impl ScoringSession {
             .ok()
             .map(|sample| (sample, sample / u64::from(self.config.frame_hop_samples)))
             .and_then(|(sample, slot)| usize::try_from(slot).ok().map(|slot| (sample, slot)))
-            .filter(|(_, slot)| *slot < self.slots.len())
+            .filter(|(sample, slot)| {
+                *slot < self.slots.len() && *sample < self.timeline_end_sample
+            })
         else {
             self.counters.outside_timeline += 1;
             return Ok(FrameOutcome::OutsideTimeline);
