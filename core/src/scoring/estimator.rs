@@ -215,6 +215,7 @@ impl YinEstimator {
     ///     1: 積分窓RMSが無音閾値未満なら無声とする
     ///     2: 差分関数とCMNDを計算する
     ///     3: 閾値を下回る最初の谷を探し、放物線補間する
+    ///     4: f0が有限かつ[min_f0_hz, max_f0_hz]の外なら無声とする（補間のshiftで範囲外へずれるため）
     ///   ]
     ///   引数: []
     ///   戻り値: [`PitchObservation`: 推定結果]
@@ -266,6 +267,10 @@ impl YinEstimator {
         let period = tau as f64 + shift;
         #[allow(clippy::cast_possible_truncation)] // f0 is bounded by max_f0_hz.
         let f0_hz = (f64::from(SONG_SAMPLE_RATE) / period) as f32;
+        // 放物線補間のshiftで周期がtau範囲の外へ動くため、設定範囲外のF0は無声として返す。
+        if !f0_hz.is_finite() || f0_hz < self.config.min_f0_hz || f0_hz > self.config.max_f0_hz {
+            return PitchObservation::Unvoiced;
+        }
         #[allow(clippy::cast_possible_truncation)] // confidence is clamped to 0..=1.
         let confidence = (1.0 - center).clamp(0.0, 1.0) as f32;
         PitchObservation::Voiced { f0_hz, confidence }
