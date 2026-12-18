@@ -876,8 +876,8 @@ fn yin_estimates_synthetic_sines_within_a_few_cents() {
 }
 
 /// {
-///   責務: [`yin_voiced_f0_never_leaves_configured_range`: 有声判定されたF0が設定の[min_f0_hz, max_f0_hz]に必ず収まることを検証するテスト]
-///   処理: [1: 範囲境界の近傍を含む正弦波を作る, 2: 有声frameのf0_hzが範囲内かを確認する]
+///   責務: [`yin_voiced_f0_never_leaves_configured_range`: 有声判定されたF0が設定の[`min_f0_hz`, `max_f0_hz`]に必ず収まることを検証するテスト]
+///   処理: [1: 範囲境界の近傍を含む正弦波を作る, 2: 有声frameの`f0_hz`が範囲内かを確認する]
 ///   引数: []
 ///   戻り値: []
 /// }
