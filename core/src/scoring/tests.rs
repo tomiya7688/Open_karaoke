@@ -706,7 +706,7 @@ fn frames_outside_the_timeline_are_counted_not_scored() {
 }
 
 /// {
-///   責務: [single_note_result: 1ノートの譜面に指定slotだけ有声frameを流し、そのノートの採点結果を返す]
+///   責務: [`single_note_result`: 1ノートの譜面に指定slotだけ有声frameを流し、そのノートの採点結果を返す]
 ///   処理: [1: 1ノートの譜面と採点sessionを作る, 2: timeline末尾までの各slotへ有声/無声frameを流す, 3: 先頭ノートの結果を取り出す]
 ///   引数: [start: ノート開始sample, end: ノート終了sample（半開区間の終端）, voiced: slot indexを受けて有声かを返す関数]
 ///   戻り値: [`NoteScore`: ノート別結果]
@@ -793,8 +793,8 @@ fn note_starting_mid_hop_counts_the_slot_containing_its_start() {
 }
 
 /// {
-///   責務: [`timeline_end_on_a_hop_boundary_is_outside_timeline`: 譜面終端がhop境界ちょうどのとき終端frameをOutsideTimelineとして数えることを固定するテスト]
-///   処理: [1: 終端72000のノートでtimeline終端81600を求める, 2: その位置のframeを流してOutsideTimelineになることを確かめる]
+///   責務: [`timeline_end_on_a_hop_boundary_is_outside_timeline`: 譜面終端がhop境界ちょうどのとき終端frameを`OutsideTimeline`として数えることを固定するテスト]
+///   処理: [1: 終端72000のノートで`timeline`終端81600を求める, 2: その位置のframeを流して`OutsideTimeline`になることを確かめる]
 ///   引数: []
 ///   戻り値: []
 /// }
