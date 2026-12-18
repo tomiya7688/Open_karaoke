@@ -203,9 +203,11 @@ impl YinEstimator {
             return invalid("hop_samples", "must not exceed integration_samples");
         }
         // 1秒あたりのYIN積和回数（frame数 * 窓 * tau_max）の上限。
-        let cost = u64::from(SONG_SAMPLE_RATE / config.hop_samples)
+        // 整数除算による切り捨てで見積もりが小さくならないよう、積を先に計算してからhopで割る。
+        let cost = u64::from(SONG_SAMPLE_RATE)
             .checked_mul(integration as u64)
-            .and_then(|v| v.checked_mul(tau_max as u64));
+            .and_then(|v| v.checked_mul(tau_max as u64))
+            .map(|v| v / u64::from(config.hop_samples));
         if cost.is_none_or(|c| c > 1_000_000_000) {
             return invalid(
                 "integration_samples",
