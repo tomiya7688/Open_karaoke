@@ -706,6 +706,145 @@ fn frames_outside_the_timeline_are_counted_not_scored() {
 }
 
 /// {
+///   責務: [`single_note_result`: 1ノートの譜面に指定slotだけ有声frameを流し、そのノートの採点結果を返す]
+///   処理: [1: 1ノートの譜面と採点sessionを作る, 2: timeline末尾までの各slotへ有声/無声frameを流す, 3: 先頭ノートの結果を取り出す]
+///   引数: [start: ノート開始sample, end: ノート終了sample（半開区間の終端）, voiced: slot indexを受けて有声かを返す関数]
+///   戻り値: [`NoteScore`: ノート別結果]
+/// }
+fn single_note_result(start: u64, end: u64, voiced: impl Fn(u64) -> bool) -> NoteScore {
+    let notes = NotesDocument {
+        format_version: 1,
+        analysis_version: 3,
+        notes: vec![note("n1", start, end, 60)],
+    };
+    let config = ScoringConfig::default();
+    let hop = u64::from(config.frame_hop_samples);
+    // timeline末尾はノート終端＋タイミング窓で決まる（ScoringSession::new と同じ式）
+    let slot_count = (end + config.timing_window_samples).div_ceil(hop);
+    let mut session = ScoringSession::new(&notes, config, "synthetic-v1", epoch(1)).unwrap();
+    for slot in 0..slot_count {
+        let observation = if voiced(slot) {
+            PitchObservation::Voiced {
+                f0_hz: cents_to_hz(6000.0),
+                confidence: 0.95,
+            }
+        } else {
+            PitchObservation::Unvoiced
+        };
+        session
+            .push_frame(PitchFrame {
+                epoch: epoch(1),
+                song_sample: slot * hop,
+                observation,
+            })
+            .expect("synthetic frame is valid");
+    }
+    session.result().notes.remove(0)
+}
+
+/// {
+///   責務: [`note_ending_on_a_hop_boundary_excludes_the_slot_starting_at_its_end`: 終端がhop境界ちょうどのとき終端を含むslotを数えないことを固定するテスト]
+///   処理: [1: 開始48000・終端72000（100〜149slot）のノートに、終端slot150を含む有声frameを流す, 2: slot数と有声slot数が50で一致し、coverageが1.0になることを確かめる]
+///   引数: []
+///   戻り値: []
+/// }
+#[test]
+fn note_ending_on_a_hop_boundary_excludes_the_slot_starting_at_its_end() {
+    let result = single_note_result(48_000, 72_000, |slot| (100..=150).contains(&slot));
+    assert_eq!(result.slots, 50, "終端slot150は数えない");
+    assert_eq!(result.voiced_slots, 50);
+    assert!((result.coverage - 1.0).abs() < f64::EPSILON);
+}
+
+/// {
+///   責務: [`note_ending_mid_hop_counts_the_slot_containing_its_end`: 終端がhopの途中のとき終端を含むslotを数え、その後ろのslotは数えないことを固定するテスト]
+///   処理: [1: 開始48000・終端72100（100〜150slot）のノートに、100〜151slotの有声frameを流す, 2: slot数と有声slot数が51になることを確かめる]
+///   引数: []
+///   戻り値: []
+/// }
+#[test]
+fn note_ending_mid_hop_counts_the_slot_containing_its_end() {
+    let result = single_note_result(48_000, 72_100, |slot| (100..=151).contains(&slot));
+    assert_eq!(
+        result.slots, 51,
+        "終端を含むslot150を数え、slot151は数えない"
+    );
+    assert_eq!(result.voiced_slots, 51);
+    assert!((result.coverage - 1.0).abs() < f64::EPSILON);
+}
+
+/// {
+///   責務: [`note_starting_mid_hop_counts_the_slot_containing_its_start`: 開始がhopの途中のとき開始を含むslotを分母に入れ、その前のslotは数えないことを固定するテスト]
+///   処理: [1: 開始48100・終端72000のノートに、直前のslot99と開始を含むslot100を除き有声frameを流す, 2: slot数50・有声slot数49・coverage 0.98になることを確かめる]
+///   引数: []
+///   戻り値: []
+/// }
+#[test]
+fn note_starting_mid_hop_counts_the_slot_containing_its_start() {
+    let result = single_note_result(48_100, 72_000, |slot| {
+        slot == 99 || (101..=150).contains(&slot)
+    });
+    assert_eq!(
+        result.slots, 50,
+        "開始を含むslot100を分母に入れ、slot99は入れない"
+    );
+    assert_eq!(result.voiced_slots, 49, "slot100は無声なので有声slotは49");
+    assert!((result.coverage - 0.98).abs() < 1e-12);
+}
+
+/// {
+///   責務: [`timeline_end_on_a_hop_boundary_is_outside_timeline`: 譜面終端がhop境界ちょうどのとき終端frameを`OutsideTimeline`として数えることを固定するテスト]
+///   処理: [1: 終端72000のノートで`timeline`終端81600を求める, 2: その位置のframeを流して`OutsideTimeline`になることを確かめる]
+///   引数: []
+///   戻り値: []
+/// }
+#[test]
+fn timeline_end_on_a_hop_boundary_is_outside_timeline() {
+    let notes = NotesDocument {
+        format_version: 1,
+        analysis_version: 3,
+        notes: vec![note("n1", 48_000, 72_000, 60)],
+    };
+    let config = ScoringConfig::default();
+    let end = 72_000 + config.timing_window_samples;
+    let mut session = ScoringSession::new(&notes, config, "synthetic-v1", epoch(1)).unwrap();
+    let outcome = session
+        .push_frame(PitchFrame {
+            epoch: epoch(1),
+            song_sample: end,
+            observation: PitchObservation::Unvoiced,
+        })
+        .unwrap();
+    assert_eq!(outcome, FrameOutcome::OutsideTimeline);
+}
+
+/// {
+///   責務: [`timeline_end_mid_hop_is_outside_timeline`: 譜面終端がhopの途中のとき終端ちょうどのframeをOutsideTimelineとして数えることを固定するテスト（設計書の半開区間の規則）]
+///   処理: [1: 終端72100のノートでtimeline終端81700を求める, 2: その位置のframeを流してOutsideTimelineになることを確かめる（現実装は採点対象として受理するため失敗する想定）]
+///   引数: []
+///   戻り値: []
+/// }
+#[test]
+fn timeline_end_mid_hop_is_outside_timeline() {
+    let notes = NotesDocument {
+        format_version: 1,
+        analysis_version: 3,
+        notes: vec![note("n1", 48_000, 72_100, 60)],
+    };
+    let config = ScoringConfig::default();
+    let end = 72_100 + config.timing_window_samples;
+    let mut session = ScoringSession::new(&notes, config, "synthetic-v1", epoch(1)).unwrap();
+    let outcome = session
+        .push_frame(PitchFrame {
+            epoch: epoch(1),
+            song_sample: end,
+            observation: PitchObservation::Unvoiced,
+        })
+        .unwrap();
+    assert_eq!(outcome, FrameOutcome::OutsideTimeline);
+}
+
+/// {
 ///   責務: [`invalid_inputs_are_rejected_with_distinct_errors`: 不正な入力が種類ごとに別のエラーで拒否されることを検証するテスト]
 ///   処理: [1: 入力を組み立てる, 2: 実行して期待値と比較する]
 ///   引数: []
