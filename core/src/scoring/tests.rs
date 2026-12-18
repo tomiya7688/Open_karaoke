@@ -876,6 +876,39 @@ fn yin_estimates_synthetic_sines_within_a_few_cents() {
 }
 
 /// {
+///   責務: [`yin_voiced_f0_never_leaves_configured_range`: 有声判定されたF0が設定の[`min_f0_hz`, `max_f0_hz`]に必ず収まることを検証するテスト]
+///   処理: [1: 範囲境界の近傍を含む正弦波を作る, 2: 有声frameの`f0_hz`が範囲内かを確認する]
+///   引数: []
+///   戻り値: []
+/// }
+#[test]
+fn yin_voiced_f0_never_leaves_configured_range() {
+    let config = YinConfig::default();
+    let (min, max) = (f64::from(config.min_f0_hz), f64::from(config.max_f0_hz));
+    for hz in [
+        min * 0.9,
+        min * 0.98,
+        min,
+        min * 1.02,
+        max * 0.98,
+        max,
+        max * 1.02,
+    ] {
+        let mut estimator = YinEstimator::new(config).unwrap();
+        let frames = estimate(&mut estimator, &sine_samples(hz, 0, 4_800, epoch(1)));
+        for frame in frames {
+            if let PitchObservation::Voiced { f0_hz, .. } = frame.observation {
+                let f0 = f64::from(f0_hz);
+                assert!(
+                    f0.is_finite() && (min..=max).contains(&f0),
+                    "{hz} Hz input produced out-of-range f0 {f0_hz} (range {min}..={max})"
+                );
+            }
+        }
+    }
+}
+
+/// {
 ///   責務: [`yin_frames_are_spaced_by_hop_and_centered_on_the_window`: YINのフレームがホップ間隔で並び解析窓の中心に置かれることを検証するテスト]
 ///   処理: [1: 入力を組み立てる, 2: 実行して期待値と比較する]
 ///   引数: []
