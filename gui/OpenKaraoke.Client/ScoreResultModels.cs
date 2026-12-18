@@ -22,12 +22,3 @@ public sealed record ScoreResultInfo(ScoreAggregateInfo Aggregate);
 ///   フィールド: [Finality: provisional(暫定) | final(確定), Result: 採点結果(nullにはならない)]
 /// }
 public sealed record LiveResultInfo(string Finality, ScoreResultInfo Result);
-
-/// {
-///   責務: [LiveScoreInfo: 歌唱採点の現在の状態(Core由来 LiveScoreView)。音程frameの詳細は読まない]
-///   フィールド: [
-///     Status: unavailable | active | finished, Eligible: 採点結果を得られる状態か,
-///     Reason: 未採点の理由コード(nullあり), Result: finished後の採点結果(未取得はnull)
-///   ]
-/// }
-public sealed record LiveScoreInfo(string Status, bool Eligible, string? Reason = null, LiveResultInfo? Result = null);
