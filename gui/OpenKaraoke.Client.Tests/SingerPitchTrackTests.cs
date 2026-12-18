@@ -154,7 +154,7 @@ internal static class SingerPitchTrackTests
             "duration_samples":480000,"scoring_mode":"practice","score_eligibility":{"kind":"practice"},
             "error_code":null,"stale_rejections":0
             """;
-        var withScore = Parse(Head, ""","live_score":{"status":"active","eligible":true,"reason":null,"latest_frame":{"outcome":"accepted","f0_hz":220.5,"target_midi_note":57,"cent_error":-3.2,"latency":{"kind":"unknown"},"fresh_samples":480},"result":null}}""");
+        var withScore = Parse(Head, ""","live_score":{"status":"active","eligible":true,"reason":null,"latest_frame":{"outcome":"accepted","f0_hz":220.5,"target_midi_note":57,"cent_error":-3.2,"latency":{"kind":"unknown"},"fresh_samples":480},"result":null}""");
         Check(withScore is { LiveScore: { Status: "active", Eligible: true, Reason: null } }, "live_score was not read.");
         var frame = withScore!.LiveScore!.LatestFrame;
         Check(frame is { Outcome: "accepted", TargetMidiNote: 57, FreshSamples: 480 } && frame.F0Hz == 220.5 && frame.CentError == -3.2,
