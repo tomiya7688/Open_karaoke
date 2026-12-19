@@ -17,7 +17,7 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
         DataContext = _model;
         Closing += OnClosing;
-        KeyDown += KaraokeKeyDown;
+        AddHandler(InputElement.KeyDownEvent, KaraokeKeyDown, RoutingStrategies.Bubble, handledEventsToo: true);
     }
 
     private async void ConnectClick(object? sender, RoutedEventArgs args) => await _model.ConnectAsync();
@@ -220,7 +220,7 @@ public sealed partial class MainWindow : Window
     /// {
     ///   責務: [KaraokeKeyDown: 再生中画面のキー操作で表示位置を動かす(左右は5秒、Homeは曲頭)]
     ///   処理: [
-    ///     1: 他の部品が処理済みのキー、または曲が読み込まれていない時は何もしない,
+    ///     1: 曲が読み込まれていない時は何もしない、またはテキスト入力(TextBox・ComboBox)からのキーは何もしない(処理済みのキーも受け取る。矢印キーのフォーカス移動に先に処理されるため),
     ///     2: キー名をKaraokeKeyboard.SeekTargetへ渡し、対象外のキーは無視する,
     ///     3: 移動先をKaraokeViewModel.Seekへ渡し、処理済みにする
     ///   ]
@@ -229,7 +229,9 @@ public sealed partial class MainWindow : Window
     /// }
     private void KaraokeKeyDown(object? sender, KeyEventArgs args)
     {
-        if (args.Handled || !_model.Karaoke.HasSong) return;
+        if (!_model.Karaoke.HasSong) return;
+        // テキスト入力中のキーは文字の移動に使うため、シークしない
+        if (args.Source is TextBox or ComboBox) return;
         var duration = SongTimeline.FromSeconds(_model.Karaoke.DurationSeconds);
         var target = KaraokeKeyboard.SeekTarget(_model.Karaoke.PositionSamples, args.Key.ToString(), duration);
         // 対象外のキー(null)は他の操作へ任せる
