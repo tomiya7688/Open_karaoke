@@ -92,7 +92,7 @@ internal static class Program
             window.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Right, Source = window });
             Flush();
             Check(model.Karaoke.PositionSamples == beforeKey + 5 * (ulong)SongTimeline.SampleRate,
-                "Right key did not seek the display position by 5 seconds.");
+                $"Right key did not seek the display position by 5 seconds. before={beforeKey} after={model.Karaoke.PositionSamples} hasSong={model.Karaoke.HasSong} duration={model.Karaoke.DurationSeconds}");
             Save(window, output, "03b-song-view.png");
             tabs.SelectedIndex = 0;
             Flush();
