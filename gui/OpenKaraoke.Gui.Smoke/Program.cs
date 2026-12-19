@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -86,6 +87,12 @@ internal static class Program
                 "Pitch bars were not bound to the song position.");
             Check(window.GetVisualDescendants().OfType<TextBlock>().Any(text => text.Text == "二行目"),
                 "Current lyric was not rendered.");
+            // キーボード操作: 右キーで表示位置が5秒進むことを確かめる(窓へ直接KeyDownを送る)。
+            var beforeKey = model.Karaoke.PositionSamples;
+            window.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Right, Source = window });
+            Flush();
+            Check(model.Karaoke.PositionSamples == beforeKey + 5 * (ulong)SongTimeline.SampleRate,
+                "Right key did not seek the display position by 5 seconds.");
             Save(window, output, "03b-song-view.png");
             tabs.SelectedIndex = 0;
             Flush();
