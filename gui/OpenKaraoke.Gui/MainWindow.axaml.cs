@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using OpenKaraoke.Client;
@@ -16,6 +17,7 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
         DataContext = _model;
         Closing += OnClosing;
+        AddHandler(InputElement.KeyDownEvent, KaraokeKeyDown, RoutingStrategies.Bubble, handledEventsToo: true);
     }
 
     private async void ConnectClick(object? sender, RoutedEventArgs args) => await _model.ConnectAsync();
@@ -214,6 +216,28 @@ public sealed partial class MainWindow : Window
         var start = duration == 0 ? 0 : Math.Min(_model.Karaoke.PositionSamples, duration - 1);
         var end = Math.Min(duration, start + (ulong)seconds * SongTimeline.SampleRate);
         return (start, end);
+    }
+    /// {
+    ///   責務: [KaraokeKeyDown: 再生中画面のキー操作で表示位置を動かす(左右は5秒、Homeは曲頭)]
+    ///   処理: [
+    ///     1: 曲が読み込まれていない時は何もしない、またはテキスト入力(TextBox・ComboBox)からのキーは何もしない(処理済みのキーも受け取る。矢印キーのフォーカス移動に先に処理されるため),
+    ///     2: キー名をKaraokeKeyboard.SeekTargetへ渡し、対象外のキーは無視する,
+    ///     3: 移動先をKaraokeViewModel.Seekへ渡し、処理済みにする
+    ///   ]
+    ///   引数: [sender: 送信元, args: キーイベント(Keyはキー名へ変換して渡す)]
+    ///   戻り値: [なし]
+    /// }
+    private void KaraokeKeyDown(object? sender, KeyEventArgs args)
+    {
+        if (!_model.Karaoke.HasSong) return;
+        // テキスト入力中のキーは文字の移動に使うため、シークしない
+        if (args.Source is TextBox or ComboBox) return;
+        var duration = SongTimeline.FromSeconds(_model.Karaoke.DurationSeconds);
+        var target = KaraokeKeyboard.SeekTarget(_model.Karaoke.PositionSamples, args.Key.ToString(), duration);
+        // 対象外のキー(null)は他の操作へ任せる
+        if (target is not { } sample) return;
+        _model.Karaoke.Seek(sample);
+        args.Handled = true;
     }
     private async void RefreshModelsClick(object? sender, RoutedEventArgs args) => await _model.RefreshModelPackagesAsync();
     private async void ApplyModelChoiceClick(object? sender, RoutedEventArgs args) => await _model.ApplyModelChoiceAsync();
