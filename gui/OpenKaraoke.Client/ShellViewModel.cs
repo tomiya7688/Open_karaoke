@@ -93,12 +93,13 @@ public sealed class ShellViewModel : INotifyPropertyChanged, IAsyncDisposable
     public PlaybackFollower Playback { get; }
     /// {
     ///   責務: [ResultScreen: 曲終了後の結果画面の表示内容(#16 16.4)。Playbackが持つ最新の歌唱セッションの写しから作る]
-    ///   処理: [1: Playback.Sessionを読む, 2: ResultScreenState.Createで表示内容にする(finished以外は非表示)]
+    ///   処理: [1: 追従中(Following)の時だけPlayback.Sessionを読む(CoreLostでは最後の結果を出さない), 2: ResultScreenState.Createで表示内容にする(finished以外は非表示)]
     ///   引数: []
     ///   戻り値: [結果画面の表示内容]
     ///   エラー: [InvalidDataException: 契約外のfinality(ResultScreenStateに従う)]
     /// }
-    public ResultScreenView ResultScreen => ResultScreenState.Create(Playback.Session);
+    public ResultScreenView ResultScreen => ResultScreenState.Create(
+        Playback.Link == FollowerLink.Following ? Playback.Session : null);
 
     /// <summary>元音源から曲を取り込む操作(連鎖の実行・進捗・取消)。</summary>
     /// {
