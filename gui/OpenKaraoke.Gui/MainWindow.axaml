@@ -302,6 +302,15 @@
                 <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding Playback.ClockQualityText, StringFormat=可聴時刻の品質: {0}}" />
                 <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding Playback.Notice}"
                            IsVisible="{Binding Playback.HasNotice}" />
+                <!-- 曲終了後の結果画面(#16 16.4)。finishedの時だけ表示し、値はCoreの結果を写すだけ(暫定/確定は表示のまま) -->
+                <StackPanel Spacing="4" IsVisible="{Binding ResultScreen.Visible}"
+                            AutomationProperties.Name="結果画面">
+                  <TextBlock Classes="cardTitle" Text="{Binding ResultScreen.Heading}" TextWrapping="Wrap" />
+                  <TextBlock Classes="caption" Text="{Binding ResultScreen.ResultLabel}" TextWrapping="Wrap" />
+                  <TextBlock Classes="caption" Text="{Binding ResultScreen.FinalityLabel}" TextWrapping="Wrap" />
+                  <TextBlock Classes="metric" Text="{Binding ResultScreen.TotalText, StringFormat=総合点: {0}}" />
+                  <TextBlock Classes="caption" Text="{Binding ResultScreen.UnscoredText}" TextWrapping="Wrap" />
+                </StackPanel>
               </StackPanel>
               <TextBlock Grid.Row="5" Classes="caption" TextWrapping="Wrap"
                          Text="歌詞と目標の音程を、Coreが報告する再生位置に合わせて表示します(上のスライダーは表示確認用)。マイクの音程表示・採点はまだありません。" />

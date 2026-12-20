@@ -50,6 +50,7 @@ public sealed class ShellViewModel : INotifyPropertyChanged, IAsyncDisposable
     {
         Playback = new PlaybackFollower(Karaoke);
         Preview = new PreviewController(Playback, Karaoke, Editor);
+        Playback.PropertyChanged += OnPlaybackChanged;
         Editor.Saved += OnEditSaved;
         Import.Imported += id => _ = OnSongImportedAsync(id);
         _launch = launch ?? (async (executable, data, python, token) =>
@@ -90,6 +91,14 @@ public sealed class ShellViewModel : INotifyPropertyChanged, IAsyncDisposable
     public MixerViewModel Mixer { get; } = new();
     // Coreの歌唱セッションへの追従と再生操作(#16 16.2)。接続・切断に合わせて開始と破棄だけをここから指示する。
     public PlaybackFollower Playback { get; }
+    /// {
+    ///   責務: [ResultScreen: 曲終了後の結果画面の表示内容(#16 16.4)。Playbackが持つ最新の歌唱セッションの写しから作る]
+    ///   処理: [1: Playback.Sessionを読む, 2: ResultScreenState.Createで表示内容にする(finished以外は非表示)]
+    ///   引数: []
+    ///   戻り値: [結果画面の表示内容]
+    ///   エラー: [InvalidDataException: 契約外のfinality(ResultScreenStateに従う)]
+    /// }
+    public ResultScreenView ResultScreen => ResultScreenState.Create(Playback.Session);
 
     /// <summary>元音源から曲を取り込む操作(連鎖の実行・進捗・取消)。</summary>
     /// {
@@ -699,6 +708,15 @@ public sealed class ShellViewModel : INotifyPropertyChanged, IAsyncDisposable
         Karaoke.Load(new SongTimeline(bundle), Editor.SongId);
         Karaoke.Seek(position);
     }
+
+    /// {
+    ///   責務: [OnPlaybackChanged: Playbackの状態変化を、結果画面の表示内容の変化として通知する]
+    ///   処理: [1: ResultScreenの変更だけをPropertyChangedで通知する(他の表示は従来どおりPlaybackの通知で更新される)]
+    ///   引数: [sender: 変化元のPlaybackFollower, args: 変化の内容(未使用)]
+    ///   戻り値: []
+    /// }
+    private void OnPlaybackChanged(object? sender, PropertyChangedEventArgs args) =>
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ResultScreen)));
 
     private void Publish(JobSnapshot snapshot)
     {
