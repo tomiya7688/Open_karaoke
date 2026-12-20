@@ -87,6 +87,9 @@ internal static class Program
                 "Pitch bars were not bound to the song position.");
             Check(window.GetVisualDescendants().OfType<TextBlock>().Any(text => text.Text == "二行目"),
                 "Current lyric was not rendered.");
+            // 結果画面: 歌唱セッションが無く曲が終わっていない間は、表示内容も見出しも出さない。
+            Check(!model.ResultScreen.Visible && window.GetVisualDescendants().OfType<TextBlock>().All(text => text.Text != "曲が終わりました"),
+                "Result screen was visible before the song finished.");
             // キーボード操作: 右キーで表示位置が5秒進むことを確かめる(窓へ直接KeyDownを送る)。
             var beforeKey = model.Karaoke.PositionSamples;
             var rightKey = new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Right, Source = window };
