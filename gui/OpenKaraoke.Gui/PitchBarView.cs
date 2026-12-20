@@ -29,10 +29,16 @@ public sealed class PitchBarView : Control
     public static readonly StyledProperty<IBrush?> TrackBrushProperty =
         AvaloniaProperty.Register<PitchBarView, IBrush?>(nameof(TrackBrush));
 
+    public static readonly StyledProperty<IReadOnlyList<IReadOnlyList<PitchLinePoint>>?> PitchLinesProperty =
+        AvaloniaProperty.Register<PitchBarView, IReadOnlyList<IReadOnlyList<PitchLinePoint>>?>(nameof(PitchLines));
+    public static readonly StyledProperty<IBrush?> PitchLineBrushProperty =
+        AvaloniaProperty.Register<PitchBarView, IBrush?>(nameof(PitchLineBrush));
+
     static PitchBarView()
     {
         AffectsRender<PitchBarView>(
-            BarsProperty, PlayheadXProperty, BarBrushProperty, ActiveBrushProperty, PlayheadBrushProperty, TrackBrushProperty);
+            BarsProperty, PlayheadXProperty, BarBrushProperty, ActiveBrushProperty, PlayheadBrushProperty, TrackBrushProperty,
+            PitchLinesProperty, PitchLineBrushProperty);
     }
 
     public IReadOnlyList<PitchBar>? Bars { get => GetValue(BarsProperty); set => SetValue(BarsProperty, value); }
@@ -40,6 +46,20 @@ public sealed class PitchBarView : Control
     public IBrush? BarBrush { get => GetValue(BarBrushProperty); set => SetValue(BarBrushProperty, value); }
     public IBrush? ActiveBrush { get => GetValue(ActiveBrushProperty); set => SetValue(ActiveBrushProperty, value); }
     public IBrush? PlayheadBrush { get => GetValue(PlayheadBrushProperty); set => SetValue(PlayheadBrushProperty, value); }
+    /// {
+    ///   責務: [PitchLines: 歌唱線の線の一覧(0..1の比率)。無ければ描かない]
+    ///   処理: [1: StyledPropertyの値を読み書きする]
+    ///   引数: [value: 線の一覧]
+    ///   戻り値: [線の一覧]
+    /// }
+    public IReadOnlyList<IReadOnlyList<PitchLinePoint>>? PitchLines { get => GetValue(PitchLinesProperty); set => SetValue(PitchLinesProperty, value); }
+    /// {
+    ///   責務: [PitchLineBrush: 歌唱線の色。nullなら歌唱線を描かない]
+    ///   処理: [1: StyledPropertyの値を読み書きする]
+    ///   引数: [value: 色]
+    ///   戻り値: [色]
+    /// }
+    public IBrush? PitchLineBrush { get => GetValue(PitchLineBrushProperty); set => SetValue(PitchLineBrushProperty, value); }
     public IBrush? TrackBrush { get => GetValue(TrackBrushProperty); set => SetValue(TrackBrushProperty, value); }
 
     /// {
@@ -47,7 +67,8 @@ public sealed class PitchBarView : Control
     ///   処理: [
     ///     1: 背景を角丸で塗る,
     ///     2: 描画領域の内側へ切り取り、各バーを比率から実座標へ写して描く(現在のバーは重なっても見えるよう最後に描く),
-    ///     3: 現在位置の縦線を描く
+    ///     3: 歌唱線を点列ごとに折れ線で描く(Yは1.0が上、0.0が下),
+    ///     4: 現在位置の縦線を描く
     ///   ]
     ///   引数: [context: 描画先]
     ///   戻り値: []
@@ -68,6 +89,30 @@ public sealed class PitchBarView : Control
                     Math.Max(bar.Width * bounds.Width, 3),
                     Math.Max(bar.Height * bounds.Height - 2, 3));
                 context.DrawRectangle(bar.IsActive ? ActiveBrush : BarBrush, null, rect, 3, 3);
+            }
+            if (PitchLineBrush is not null && PitchLines is not null)
+            {
+                var pen = new Pen(PitchLineBrush, 2, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round);
+                foreach (var line in PitchLines)
+                {
+                    if (line.Count == 0) continue;
+                    var first = new Point(line[0].X * bounds.Width, bounds.Height * (1 - line[0].Y));
+                    if (line.Count == 1)
+                    {
+                        // 1点だけの線は点として見えるよう小さな円で描く。
+                        context.DrawEllipse(PitchLineBrush, null, first, 2, 2);
+                        continue;
+                    }
+                    var geometry = new StreamGeometry();
+                    using (var g = geometry.Open())
+                    {
+                        g.BeginFigure(first, false);
+                        for (var i = 1; i < line.Count; i++)
+                            g.LineTo(new Point(line[i].X * bounds.Width, bounds.Height * (1 - line[i].Y)));
+                        g.EndFigure(false);
+                    }
+                    context.DrawGeometry(null, pen, geometry);
+                }
             }
         }
         if (PlayheadBrush is not null)

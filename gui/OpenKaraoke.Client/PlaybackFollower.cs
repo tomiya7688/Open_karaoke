@@ -290,7 +290,10 @@ public sealed class PlaybackFollower : INotifyPropertyChanged
         if (isNew || epochAdvanced) EpochResets++;
         if (isNew) _seekTarget = 0;
         if (snapshot.State is ("ready" or "playing" or "paused" or "finished") && !SongMismatch)
+        {
             _karaoke.Seek(snapshot.PositionSongSample);
+            _karaoke.ObserveSession(snapshot);
+        }
         Changed();
         if (isNew || epochAdvanced) EpochChanged?.Invoke(this, EventArgs.Empty);
         return isNew ? ApplyResult.NewSession : epochAdvanced ? ApplyResult.EpochAdvanced : ApplyResult.Applied;
@@ -320,6 +323,7 @@ public sealed class PlaybackFollower : INotifyPropertyChanged
         _session = null;
         _link = FollowerLink.NoSession;
         _lostReason = _notice = "";
+        _karaoke.ObserveSession(null);
         Changed();
         if (had) EpochChanged?.Invoke(this, EventArgs.Empty);
     }

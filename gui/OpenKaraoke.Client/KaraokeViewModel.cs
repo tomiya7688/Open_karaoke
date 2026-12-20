@@ -31,6 +31,13 @@ public sealed class KaraokeViewModel : INotifyPropertyChanged
     private ulong _position;
     private int _lowestNote;
     private int _highestNote;
+    /// {
+    ///   責務: [_singerTrack: 歌唱線の観測を保持する(UIに依存しない)]
+    ///   処理: [なし(フィールド)]
+    ///   引数: [なし]
+    ///   戻り値: [なし]
+    /// }
+    private readonly SingerPitchTrack _singerTrack = new();
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -53,6 +60,27 @@ public sealed class KaraokeViewModel : INotifyPropertyChanged
     public string NextLyric => LyricText(_timeline?.NextLyricIndexAfter(_position) ?? -1);
     public double PlayheadX => LeadSamples / (double)WindowSamples;
     public IReadOnlyList<PitchBar> Bars => BuildBars();
+
+    /// {
+    ///   責務: [PitchLines: 歌唱線の描画用の線の一覧(横は表示窓内、縦は0.0が下端・1.0が上端の比率)]
+    ///   処理: [1: 現在位置の窓に入る観測を取り出し、縦位置つきの線へ変換する]
+    ///   引数: []
+    ///   戻り値: [線の一覧(観測が無ければ空)]
+    /// }
+    public IReadOnlyList<IReadOnlyList<PitchLinePoint>> PitchLines =>
+        PitchLineLayout.Layout(_singerTrack.Render(_position));
+
+    /// {
+    ///   責務: [ObserveSession: Coreのセッション状態から歌唱線の観測を取り込み、変更を通知する]
+    ///   処理: [1: SingerPitchTrackへ状態を渡す, 2: 変更を通知する]
+    ///   引数: [snapshot: セッション状態(無ければnull。nullなら歌唱線を全て捨てる)]
+    ///   戻り値: []
+    /// }
+    public void ObserveSession(KaraokeSessionSnapshot? snapshot)
+    {
+        _singerTrack.Observe(snapshot);
+        Changed();
+    }
 
     /// {
     ///   責務: [Load: 曲を表示対象にし、位置を曲頭へ戻す]

@@ -272,6 +272,8 @@
               </Border>
               <local:PitchBarView Grid.Row="2" MinHeight="160"
                                   Bars="{Binding Karaoke.Bars}" PlayheadX="{Binding Karaoke.PlayheadX}"
+                                  PitchLines="{Binding Karaoke.PitchLines}"
+                                  PitchLineBrush="{DynamicResource SystemControlHighlightAccentBrush}"
                                   TrackBrush="{DynamicResource OkCodeBackground}"
                                   BarBrush="{DynamicResource OkNeutral}"
                                   ActiveBrush="{DynamicResource SystemControlHighlightAccentBrush}"
