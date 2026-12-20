@@ -9,8 +9,6 @@ from pathlib import Path
 TARGETS = {"haiku": 0.80, "sonnet": 0.18, "opus": 0.02}
 # 目安からの許容差。(そのモデルの件数+1)/(合計+1) がこの範囲を超えた時だけ拒否する。
 MARGIN = 0.05
-# 立ち上げ期間の合計件数。合計がこれ未満の間は割合を見ずに通す。
-BOOTSTRAP_TOTAL = 10
 # 集計するバケット。fork と model 未指定・想定外の値は other に入る。
 KEYS = ("haiku", "sonnet", "opus", "other")
 # 判定対象の段階。haiku と other は常に通す。
@@ -131,7 +129,7 @@ def classify(tool_input):
 
 
 # {"責務":{"main":"指定モデルの呼出しを、使用割合の目安に照らして通すか判定する"},
-#  "処理":["haiku と other は常に通す","合計が立ち上げ件数未満なら通す","(件数+1)/(合計+1) が目安+許容差以下なら通す","それ以外は通さない"],
+#  "処理":["haiku と other は常に通す","合計0の時も含め、sonnet / opus は (件数+1)/(合計+1) を計算する","(件数+1)/(合計+1) が目安+許容差以下なら通す","それ以外は通さない（立ち上げ期間はなし）"],
 #  "引数":[{"state":"バケット名から件数への辞書"},{"bucket":"判定するバケット名"}],
 #  "戻り値":["通してよければ True、拒否するなら False"],
 #  "副作用":{"stdout":"なし"}}
@@ -139,8 +137,6 @@ def is_within_target(state, bucket):
     if bucket not in JUDGED_MODELS:
         return True
     total = sum(state.values())
-    if total < BOOTSTRAP_TOTAL:
-        return True
     share = (state[bucket] + 1) / (total + 1)
     return share <= TARGETS[bucket] + MARGIN
 
@@ -182,7 +178,7 @@ def decide(data, path):
 
 
 # {"責務":{"main":"集計を目安との差が分かる日本語の表にする"},
-#  "処理":["合計と各バケットの割合を計算する","目安との差を百分率点で付ける","表と立ち上げ状態の説明を1つの文字列にする"],
+#  "処理":["合計と各バケットの割合を計算する","目安との差を百分率点で付ける","表と拒否条件の説明を1つの文字列にする"],
 #  "引数":[{"state":"バケット名から件数への辞書"},{"path":"使用量ファイルの Path"}],
 #  "戻り値":["表示用の文字列"],
 #  "副作用":{"stdout":"なし"}}
@@ -190,7 +186,7 @@ def render_report(state, path):
     total = sum(state.values())
     lines = [
         f"使用量ファイル: {path}",
-        f"合計: {total} 件（立ち上げ期間は合計 {BOOTSTRAP_TOTAL} 件未満）",
+        f"合計: {total} 件（目安を超えると拒否する。立ち上げ期間なし）",
         "",
         "| モデル | 件数 | 割合 | 目安 | 目安との差 |",
         "|---|---:|---:|---:|---:|",
