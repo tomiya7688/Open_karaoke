@@ -42,7 +42,7 @@ jobs:
       - name: Python contract and process tests
         run: python -m pytest python/tests -q --junitxml=artifacts/python-tests.xml
       - name: Cloud rule and hook tests
-        run: python -m unittest tools/test_cloud_rules.py tools/test_main_sync_guard.py tools/test_agent_usage_guard.py -v
+        run: python -m unittest tools/test_cloud_rules.py tools/test_main_sync_guard.py tools/test_agent_usage_guard.py tools/test_parallel_guard.py -v
       - name: Pitch synthetic regression
         run: |
           open-karaoke-pitch-evaluator \
