@@ -24,7 +24,9 @@ use std::{
 use uuid::Uuid;
 
 use crate::{
-    audio_clock::ClockEpoch,
+    audio_clock::{
+        ClockAnchor, ClockDomain, ClockEpoch, ClockError, ClockSession, LatencyCalibration,
+    },
     audio_device::{AudioDeviceStreams, WasapiMode},
     audio_engine::AudioIo,
     audio_wav::{WavFeeder, parse_wav},
@@ -50,6 +52,34 @@ pub const ACCOMPANIMENT_UNAVAILABLE_CODE: &str = "accompaniment_unavailable";
 pub const ACCOMPANIMENT_READ_FAILED_CODE: &str = "accompaniment_read_failed";
 /// clock世代を更新できなかった時のinterruptコード。
 pub const CLOCK_EPOCH_REJECTED_CODE: &str = "clock_epoch_rejected";
+
+/// {
+///   責務: [`bind_unknown_capture_anchor`: 再生時計と同じsessionへ、遅延未測定のcapture anchorを結ぶ]
+///   処理: [1: sessionの現在epochでcapture domainのanchorを作る(drift 0、latencyはUnknown固定) 2: `ClockSession::bind`で結ぶ]
+///   引数: [`clock`: 再生側と同じ`ClockSession`, `capture_stream_sample`: capture側の論理sample, `song_sample`: 同時刻の曲sample]
+///   戻り値: [`Result<ClockAnchor, ClockError>`: 結んだanchor。同epochで二重に結ぶと`DomainAlreadyAnchored`]
+///   副作用: [clockのcapture anchorを設定する。再生(output)側は変えない]
+///   補足: [遅延Dは未測定なのでUnknownのまま。resolve結果もUnknownを保つため、実機ゲートを越えて有効化する用途には使わない]
+/// }
+///
+/// # Errors
+/// Returns the `ClockSession::bind` error (stale epoch or already anchored).
+pub fn bind_unknown_capture_anchor(
+    clock: &mut ClockSession,
+    capture_stream_sample: u64,
+    song_sample: u64,
+) -> Result<ClockAnchor, ClockError> {
+    let anchor = ClockAnchor {
+        epoch: clock.epoch(),
+        domain: ClockDomain::Capture,
+        stream_sample: capture_stream_sample,
+        song_sample,
+        drift_ppm: 0,
+        latency: LatencyCalibration::Unknown,
+    };
+    clock.bind(anchor)?;
+    Ok(anchor)
+}
 
 /// {
 ///   責務: [`PlaybackDevice`: 開いた出力デバイスの制御面。実体はCPAL stream、テストはmock]
@@ -645,5 +675,32 @@ impl Drop for KaraokePump {
         if let Some(handle) = self.thread.take() {
             let _ = handle.join();
         }
+    }
+}
+
+#[cfg(test)]
+mod capture_anchor_tests {
+    use super::*;
+
+    /// {
+    ///   責務: [`unknown_capture_anchor_stays_unmeasured`: Unknownのcapture anchorが未確定扱いのまま残ることを検証する]
+    ///   処理: [1: 結ぶ 2: resolveのlatencyがUnknownで二重bindは拒否される]
+    ///   引数: []
+    ///   戻り値: []
+    /// }
+    #[test]
+    fn unknown_capture_anchor_stays_unmeasured() {
+        let mut clock = ClockSession::default();
+        let anchor = bind_unknown_capture_anchor(&mut clock, 100, 0).unwrap();
+        assert_eq!(anchor.latency, LatencyCalibration::Unknown);
+        let mapped = clock
+            .resolve(ClockDomain::Capture, clock.epoch(), 148)
+            .unwrap();
+        assert_eq!(mapped.song_sample, 48);
+        assert_eq!(mapped.latency, LatencyCalibration::Unknown);
+        assert_eq!(
+            bind_unknown_capture_anchor(&mut clock, 0, 0),
+            Err(ClockError::DomainAlreadyAnchored)
+        );
     }
 }
