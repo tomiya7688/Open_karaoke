@@ -146,7 +146,7 @@ def test_unreadable_bundle_is_a_problem_not_a_crash(monkeypatch, tmp_path):
     bundle = tmp_path / "cacert.pem"
     bundle.write_text("pem", encoding="utf-8")
 
-    def deny(self):
+    def deny(self, *args, **kwargs):
         raise PermissionError("denied")
 
     monkeypatch.setattr(Path, "stat", deny)
