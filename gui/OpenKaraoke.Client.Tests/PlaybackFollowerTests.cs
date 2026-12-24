@@ -431,6 +431,36 @@ internal static class PlaybackFollowerTests
     ///   責務: [FakeSessionApi: 歌唱セッションの取得・コマンドをテストから操作できるFake]
     ///   フィールド: [Current: 取得で返す状態, ThrowOnPoll: 取得を失敗させる, Fail: コマンドをこのHTTP状態で拒否する, OnCommand: コマンドから結果の状態を作る, Sent: 受け取ったコマンド, Polls: 取得回数]
     /// }
+    /// {
+    ///   責務: [KeySeek: キー操作のシークがボタンと同じくCoreへseekコマンドとして送られ、対象外のキーは送らないことを確かめる]
+    ///   処理: [
+    ///     1: 再生中の状態を取得する,
+    ///     2: Rightキーは現在位置から5秒先の移動先でseekを1件送り、応答を反映する,
+    ///     3: 対象外のキー(Space)は何も送らずfalseを返す
+    ///   ]
+    ///   引数: []
+    ///   戻り値: []
+    /// }
+    internal static async Task KeySeek()
+    {
+        var karaoke = new KaraokeViewModel();
+        karaoke.Load(new SongTimeline(SongTests.Song(20 * Second, [], [])), SongId);
+        var follower = new PlaybackFollower(karaoke, autoPoll: false);
+        var api = new FakeSessionApi { Current = Snap("playing", 3, 1, 2 * Second, duration: 20 * Second) };
+        follower.Attach(api, Instance, new CancellationTokenSource().Token);
+        await follower.PollOnceAsync();
+        api.OnCommand = request => Snap("playing", request.ExpectedRevision + 1, 2, request.Command.SongSample!.Value, duration: 20 * Second);
+
+        var handled = await follower.SeekByKeyAsync("Right", 2 * Second, 20 * Second);
+        var sent = api.Sent.Single();
+        Check(handled && sent.Command.Type == "seek" && sent.Command.SongSample == 7 * Second && sent.ExpectedRevision == 3 && sent.CoreInstanceId == Instance,
+            "The key seek did not go through Core as a seek command.");
+        Check(follower.Revision == 4 && karaoke.PositionSamples == 7 * Second, "The key seek result was not shown.");
+
+        var ignored = await follower.SeekByKeyAsync("Space", 2 * Second, 20 * Second);
+        Check(!ignored && api.Sent.Count == 1, "A non-seek key was sent to Core.");
+    }
+
     internal sealed class FakeSessionApi : ICoreApi
     {
         public KaraokeSessionSnapshot? Current { get; set; }

@@ -59,6 +59,7 @@ internal static class Program
             ("read the karaoke session and send transport commands through Core", PlaybackFollowerTests.ClientRoutes),
             ("discard stale revision and epoch and accept a new epoch", () => { PlaybackFollowerTests.StaleRules(); return Task.CompletedTask; }),
             ("seek round trip ignores a late snapshot from before the seek", PlaybackFollowerTests.SeekRoundTrip),
+            ("send a keyboard seek to Core as a seek command and ignore other keys", PlaybackFollowerTests.KeySeek),
             ("show Core loss and never resume an old session", PlaybackFollowerTests.CoreLoss),
             ("cancel queued commands after a session switch and ignore late failures", PlaybackFollowerTests.CommandRaces),
             ("poll the session at a bounded interval and stop on detach", PlaybackFollowerTests.PollingLoop),

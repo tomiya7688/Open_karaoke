@@ -222,22 +222,23 @@ public sealed partial class MainWindow : Window
     ///   処理: [
     ///     1: 曲が読み込まれていない時は何もしない、またはテキスト入力(TextBox・ComboBox)からのキーは何もしない(処理済みのキーも受け取る。矢印キーのフォーカス移動に先に処理されるため),
     ///     2: キー名をKaraokeKeyboard.SeekTargetへ渡し、対象外のキーは無視する,
-    ///     3: 移動先をKaraokeViewModel.Seekへ渡し、処理済みにする
+    ///     3: 処理済みにし、PlaybackFollower.SeekByKeyAsyncでボタンと同じCoreへのseek送信経路へ渡す
     ///   ]
     ///   引数: [sender: 送信元, args: キーイベント(Keyはキー名へ変換して渡す)]
     ///   戻り値: [なし]
     /// }
-    private void KaraokeKeyDown(object? sender, KeyEventArgs args)
+    private async void KaraokeKeyDown(object? sender, KeyEventArgs args)
     {
         if (!_model.Karaoke.HasSong) return;
         // テキスト入力中のキーは文字の移動に使うため、シークしない
         if (args.Source is TextBox or ComboBox) return;
         var duration = SongTimeline.FromSeconds(_model.Karaoke.DurationSeconds);
-        var target = KaraokeKeyboard.SeekTarget(_model.Karaoke.PositionSamples, args.Key.ToString(), duration);
-        // 対象外のキー(null)は他の操作へ任せる
-        if (target is not { } sample) return;
-        _model.Karaoke.Seek(sample);
+        var key = args.Key.ToString();
+        // 対象外のキーは他の操作へ任せる
+        if (KaraokeKeyboard.SeekTarget(_model.Karaoke.PositionSamples, key, duration) is null) return;
         args.Handled = true;
+        // ボタンと同じくCoreへのseekコマンド送信経路を通す
+        await _model.Playback.SeekByKeyAsync(key, _model.Karaoke.PositionSamples, duration);
     }
     private async void RefreshModelsClick(object? sender, RoutedEventArgs args) => await _model.RefreshModelPackagesAsync();
     private async void ApplyModelChoiceClick(object? sender, RoutedEventArgs args) => await _model.ApplyModelChoiceAsync();
