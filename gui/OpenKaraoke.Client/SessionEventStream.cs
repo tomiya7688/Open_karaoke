@@ -9,6 +9,7 @@ namespace OpenKaraoke.Client;
 
 /// {
 ///   責務: [SessionStreamKind: SSEのイベント種別(state・snapshot・gap)]
+///   フィールド: [State: 遷移1件, Snapshot: 現在の写し, Gap: 取りこぼしがあり snapshot で復旧したことを表す]
 ///   補足: [state は遷移1件、snapshot は現在の写し、gap は取りこぼしがあり snapshot で復旧したことを表す]
 /// }
 public enum SessionStreamKind
@@ -46,6 +47,12 @@ internal sealed record SseFrame(string Event, string Data);
 internal sealed class SseFrameParser
 {
     private const string DefaultEvent = "message";
+    /// {
+    ///   責務: [_data: data欄の値を改行で連結して蓄える作業用の文字列バッファ]
+    ///   処理: [Feedで追記し、Dispatchで取り出して空にする]
+    ///   引数: []
+    ///   戻り値: [なし(フィールドのため)]
+    /// }
     private readonly StringBuilder _data = new();
     private string _event = DefaultEvent;
     private bool _hasData;
@@ -101,10 +108,17 @@ internal sealed class SseFrameParser
 /// {
 ///   責務: [SessionEventParser: SSEのフレームとテキストを、型付きの歌唱セッションイベントへ変換する]
 ///   処理: [1: 行区切りを CRLF・CR・LF として扱う, 2: フレームごとに event 名で分類する, 3: JSONを検証済みの状態へ変換する]
+///   フィールド: [LineBreak: CRLF・CR・LFを行区切りとして認識する正規表現]
 ///   補足: [未知のevent名は前方互換のため無視する。契約外のJSONは InvalidDataException で拒否する]
 /// }
 internal static class SessionEventParser
 {
+    /// {
+    ///   責務: [LineBreak: 行区切りの正規表現(CRLF・CR・LF)を保持する]
+    ///   処理: [一度だけ生成し、ParseTextで行の分割に使う]
+    ///   引数: []
+    ///   戻り値: [なし(フィールドのため)]
+    /// }
     private static readonly Regex LineBreak = new("\r\n|\r|\n", RegexOptions.CultureInvariant);
 
     /// {
@@ -197,7 +211,19 @@ public sealed class SessionEventStream
 {
     /// 既定の再接続上限(進展のない連続失敗の回数)。
     public const int DefaultMaxReconnects = 5;
+    /// {
+    ///   責務: [BaseBackoff: 再接続の待ちの初期値(250ms)を保持する]
+    ///   処理: [Backoffの計算の起点に使う]
+    ///   引数: []
+    ///   戻り値: [なし(フィールドのため)]
+    /// }
     private static readonly TimeSpan BaseBackoff = TimeSpan.FromMilliseconds(250);
+    /// {
+    ///   責務: [MaxBackoff: 再接続の待ちの上限(4秒)を保持する]
+    ///   処理: [Backoffの計算結果をこの値で頭打ちにする]
+    ///   引数: []
+    ///   戻り値: [なし(フィールドのため)]
+    /// }
     private static readonly TimeSpan MaxBackoff = TimeSpan.FromSeconds(4);
 
     private readonly Func<ulong?, CancellationToken, Task<HttpResponseMessage>> _open;
@@ -212,6 +238,7 @@ public sealed class SessionEventStream
     ///     delay: 再接続前の待ち(省略時はTask.Delay),
     ///     maxReconnects: 進展なしで許す連続再接続の回数(0以上)
     ///   ]
+    ///   戻り値: [なし(コンストラクタのため。生成したSessionEventStreamを呼び出し元へ返す)]
     ///   エラー: [ArgumentNullException: open が null, ArgumentOutOfRangeException: maxReconnects が負]
     /// }
     public SessionEventStream(
