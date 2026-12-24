@@ -646,6 +646,35 @@ public sealed class CoreApiClient : ICoreApi, IDisposable
         }
     }
 
+    /// {
+    ///   責務: [OpenSessionEventsAsync: 歌唱セッションのSSE購読を開始する(GET karaoke-sessions/{id}/events)]
+    ///   処理: [
+    ///     1: 要求を作り、afterがあれば Last-Event-ID を付ける,
+    ///     2: ヘッダー受信まで待つ(本文は呼び出し側が読む),
+    ///     3: 成功以外はCoreApiExceptionにして応答を破棄する
+    ///   ]
+    ///   引数: [sessionId: 対象セッション, after: 受信済みの最後のevent_seq(無ければnull), cancellationToken: 中断]
+    ///   戻り値: [本文を持つ応答(呼び出し側が破棄する)]
+    ///   エラー: [CoreApiException: 失敗状態, ArgumentException: 空のsessionId]
+    ///   補足: [購読は期限で切らない。切断はSessionEventStreamが再接続で扱う]
+    /// }
+    internal async Task<HttpResponseMessage> OpenSessionEventsAsync(Guid sessionId, ulong? after, CancellationToken cancellationToken)
+    {
+        if (sessionId == Guid.Empty) throw new ArgumentException("Empty session ID.", nameof(sessionId));
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"karaoke-sessions/{sessionId:D}/events");
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
+        if (after is ulong seq)
+            request.Headers.TryAddWithoutValidation("Last-Event-ID", seq.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode)
+        {
+            var status = response.StatusCode;
+            response.Dispose();
+            throw new CoreApiException(status);
+        }
+        return response;
+    }
+
     private static string JobPath(Guid id) => id != Guid.Empty ? $"jobs/{id:D}" : throw new ArgumentException("Empty job ID.", nameof(id));
 
     private static JobSnapshot Validate(JobSnapshot job)
