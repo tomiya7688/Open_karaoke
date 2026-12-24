@@ -5,7 +5,13 @@
 
 #![allow(clippy::doc_markdown)] // JSON-style declaration comments name snake_case fields
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
 use axum::{
     Router,
@@ -17,8 +23,10 @@ use open_karaoke_core::{
     karaoke_controller::{
         DeviceLease, DeviceLeaseProvider, KaraokeSessionController, PreparedSong, SongSource,
     },
-    karaoke_session::{EventOrigin, ScoringMode},
+    karaoke_live::{LiveScoringHandle, LiveScoringProvider},
+    karaoke_session::{EventOrigin, ScoringMode, SessionSnapshot},
     karaoke_session_api::{KaraokeSessionHost, MAX_KARAOKE_SSE_CONNECTIONS},
+    live_scoring::LiveScoreView,
 };
 use serde_json::{Value, json};
 use tokio::time::timeout;
@@ -896,4 +904,216 @@ async fn create_route_is_behind_the_existing_guard() {
     }
     let (status, _) = request(&router, "GET", "/karaoke-sessions/current", Value::Null).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// {
+///   責務: [`assert_closed`: SSEが追加のeventなしで終了することを確かめる]
+///   引数: [stream, limit: 待つ上限]
+/// }
+async fn assert_closed<S>(stream: &mut S, limit: Duration)
+where
+    S: tokio_stream::Stream<Item = Result<axum::body::Bytes, axum::Error>> + Unpin,
+{
+    let next = timeout(limit, stream.next())
+        .await
+        .expect("stream must end");
+    assert!(next.is_none(), "unexpected chunk: {next:?}");
+}
+
+/// T12: 採点の更新は`live_score`イベントで順に届き、同じ値は再送せず、event_seqを進めない。GETと一致する。
+#[tokio::test]
+async fn t12_score_updates_are_streamed_in_order_and_match_get() {
+    let f = fixture();
+    let response = open_events(&f.router, f.session, "").await;
+    let mut stream = response.into_body().into_data_stream();
+    assert_eq!(read_events(&mut stream, 1).await[0].0, "snapshot");
+
+    f.host
+        .set_live_score(f.session, LiveScoreView::active(None));
+    let first = read_events(&mut stream, 1).await;
+    assert_eq!(first[0].0, "live_score");
+    assert_eq!(first[0].1["session_id"], json!(f.session));
+    assert_eq!(first[0].1["live_score"]["status"], "active");
+
+    // 同じ値と別セッションの値は流れず、次の状態遷移がそのまま次のeventになる
+    f.host
+        .set_live_score(f.session, LiveScoreView::active(None));
+    send(
+        &f,
+        json!({"type": "play"}),
+        Uuid::new_v4(),
+        revision(&f).await,
+    )
+    .await;
+    let state = read_events(&mut stream, 1).await;
+    assert_eq!(state[0].0, "state");
+    assert_eq!(
+        state[0].1["event_seq"], 3,
+        "score updates do not use event_seq"
+    );
+
+    f.host
+        .set_live_score(f.session, LiveScoreView::unavailable("test_reason"));
+    let second = read_events(&mut stream, 1).await;
+    assert_eq!(second[0].0, "live_score");
+    let (_, got) = request(
+        &f.router,
+        "GET",
+        &format!("/karaoke-sessions/{}", f.session),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(got["live_score"], second[0].1["live_score"]);
+    assert_eq!(got["state"], state[0].1["snapshot"]["state"]);
+}
+
+/// {
+///   責務: [`FakeScoring`: 開始でactive、返却時に確定値を載せるだけの採点接続(fake)]
+///   フィールド: [host, finished: finishが呼ばれたか]
+/// }
+struct FakeScoring {
+    host: KaraokeSessionHost,
+    finished: Arc<AtomicBool>,
+}
+
+impl LiveScoringHandle for FakeScoring {
+    /// {
+    ///   責務: [`sync`: 何もしない]
+    ///   引数: [_snapshot]
+    /// }
+    fn sync(&mut self, _snapshot: &SessionSnapshot) {}
+
+    /// {
+    ///   責務: [`finish`: 確定値(テスト用はunavailable)を載せる]
+    ///   引数: [snapshot]
+    /// }
+    fn finish(&mut self, snapshot: &SessionSnapshot) {
+        self.finished.store(true, Ordering::SeqCst);
+        self.host.set_live_score(
+            snapshot.session_id,
+            LiveScoreView::unavailable("test_final"),
+        );
+    }
+}
+
+/// {
+///   責務: [`FakeProvider`: `FakeScoring`を作る]
+///   フィールド: [finished]
+/// }
+struct FakeProvider {
+    finished: Arc<AtomicBool>,
+}
+
+impl LiveScoringProvider for FakeProvider {
+    /// {
+    ///   責務: [`start`: activeを載せて採点接続を返す]
+    ///   引数: [host, snapshot]
+    ///   戻り値: [`Result<Box<dyn LiveScoringHandle>, String>`]
+    /// }
+    fn start(
+        &self,
+        host: &KaraokeSessionHost,
+        snapshot: &SessionSnapshot,
+    ) -> Result<Box<dyn LiveScoringHandle>, String> {
+        host.set_live_score(snapshot.session_id, LiveScoreView::active(None));
+        Ok(Box::new(FakeScoring {
+            host: host.clone(),
+            finished: Arc::clone(&self.finished),
+        }))
+    }
+}
+
+/// T13: 作成→再生→停止。stoppedの後に確定した採点が届いてから閉じ、再接続とGETでも同じ値になる。
+#[tokio::test]
+async fn t13_final_score_follows_the_stopped_state_before_the_stream_closes() {
+    let song = Uuid::new_v4();
+    let instance = Uuid::new_v4();
+    let finished = Arc::new(AtomicBool::new(false));
+    let state = AppState::new().with_core_instance_id(instance);
+    let controller = Arc::new(
+        KaraokeSessionController::new(
+            state.karaoke_host(),
+            Arc::new(OneSong { known: song }),
+            Arc::new(FreeLeases),
+        )
+        .with_live_scoring(Arc::new(FakeProvider {
+            finished: Arc::clone(&finished),
+        })),
+    );
+    let router = app(state.with_karaoke_controller(Arc::clone(&controller)));
+    let (_, created) = request(
+        &router,
+        "POST",
+        "/karaoke-sessions",
+        json!({"song_id": song}),
+    )
+    .await;
+    let session: Uuid = serde_json::from_value(created["session_id"].clone()).unwrap();
+    let response = open_events(&router, session, "").await;
+    let mut stream = response.into_body().into_data_stream();
+    let opened = read_events(&mut stream, 2).await;
+    assert_eq!(opened[0].0, "snapshot");
+    assert_eq!(opened[0].1["snapshot"]["state"], "ready");
+    assert_eq!(opened[1].0, "live_score");
+    assert_eq!(opened[1].1["live_score"]["status"], "active");
+
+    let path = format!("/karaoke-sessions/{session}/commands");
+    for (command, revision) in [
+        ("play", created["state_revision"].clone()),
+        ("stop", json!(0)),
+    ] {
+        let (status, _) = request(
+            &router,
+            "POST",
+            &path,
+            json!({
+                "core_instance_id": instance,
+                "command_id": Uuid::new_v4(),
+                "expected_revision": revision,
+                "command": {"type": command},
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    let states = read_events(&mut stream, 2).await;
+    assert_eq!(states[0].1["snapshot"]["state"], "playing");
+    assert_eq!(states[1].1["snapshot"]["state"], "stopped");
+    assert!(!finished.load(Ordering::SeqCst));
+
+    controller.pump();
+    assert!(finished.load(Ordering::SeqCst));
+    let last = read_events(&mut stream, 1).await;
+    assert_eq!(last[0].0, "live_score");
+    assert_eq!(last[0].1["live_score"]["reason"], "test_final");
+    assert_closed(&mut stream, Duration::from_secs(2)).await;
+
+    let (_, got) = request(
+        &router,
+        "GET",
+        &format!("/karaoke-sessions/{session}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(got["state"], "stopped");
+    assert_eq!(got["live_score"], last[0].1["live_score"]);
+    let response = open_events(&router, session, "").await;
+    let mut stream = response.into_body().into_data_stream();
+    let again = read_events(&mut stream, 2).await;
+    assert_eq!(again[0].1["snapshot"]["state"], "stopped");
+    assert_eq!(again[1].1, last[0].1);
+    assert_closed(&mut stream, Duration::from_secs(2)).await;
+}
+
+/// T14: 採点が確定しないままの終端購読は、期限で閉じて枠を返す。
+#[tokio::test]
+async fn t14_a_terminal_stream_does_not_wait_forever_for_the_final_score() {
+    let f = fixture();
+    f.host
+        .set_live_score(f.session, LiveScoreView::active(None));
+    send(&f, json!({"type": "stop"}), Uuid::new_v4(), 0).await;
+    let response = open_events(&f.router, f.session, "").await;
+    let mut stream = response.into_body().into_data_stream();
+    assert_eq!(read_events(&mut stream, 2).await[1].0, "live_score");
+    assert_closed(&mut stream, Duration::from_secs(8)).await;
 }
