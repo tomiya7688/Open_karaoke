@@ -54,6 +54,7 @@ internal static class Program
             ("read the quality report from Core and treat 404 as no report", QualityReportTests.ClientRoute),
             ("show provisional and final labels and unscored reasons", ScoreFeedbackTests.Labels),
             ("show the result screen only after the song finishes and format the total", ResultScreenStateTests.Mapping),
+            ("judge notes, format scores and aggregate sections by overlap length", () => ScoreSummaryModelTests.Summary()),
             ("map keyboard keys to seek targets within the song", KaraokeKeyboardTests.SeekTarget),
             ("show the quality report with the song and clear it on failure and disconnect", SongTests.QualityInViewModel),
             ("read the karaoke session and send transport commands through Core", PlaybackFollowerTests.ClientRoutes),
