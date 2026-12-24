@@ -90,13 +90,16 @@ internal static class Program
             // 結果画面: 歌唱セッションが無く曲が終わっていない間は、表示内容も見出しも出さない。
             Check(!model.ResultScreen.Visible && window.GetVisualDescendants().OfType<TextBlock>().All(text => text.Text != "曲が終わりました"),
                 "Result screen was visible before the song finished.");
-            // キーボード操作: 右キーで表示位置が5秒進むことを確かめる(窓へ直接KeyDownを送る)。
+            // キーボード操作: Core のセッションが無い間の右キーは、位置を変えず「今は操作できません」と知らせる。
+            // Core 経由で5秒進むことは単体試験(PlaybackFollowerTests の KeySeek)で確かめる。
+            // 曲のセッションを作るには取り込み済みの曲が要るため、この smoke では作らない。
             var beforeKey = model.Karaoke.PositionSamples;
             var rightKey = new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Right, Source = window };
             window.RaiseEvent(rightKey);
+            PumpUntil(() => model.Playback.Notice.Length > 0 || model.Error.Length > 0, "Right key refusal");
             Flush();
-            Check(model.Karaoke.PositionSamples == beforeKey + 5 * (ulong)SongTimeline.SampleRate,
-                $"Right key did not seek the display position by 5 seconds. before={beforeKey} after={model.Karaoke.PositionSamples} handled={rightKey.Handled} keyName={rightKey.Key} hasSong={model.Karaoke.HasSong}");
+            Check(model.Karaoke.PositionSamples == beforeKey && model.Playback.Notice == "今は操作できません",
+                $"Right key without a Core session was not refused. before={beforeKey} after={model.Karaoke.PositionSamples} notice={model.Playback.Notice}");
             Save(window, output, "03b-song-view.png");
             tabs.SelectedIndex = 0;
             Flush();

@@ -389,6 +389,24 @@ public sealed class PlaybackFollower : INotifyPropertyChanged
     public Task SeekToTargetAsync() => SeekAsync(SongTimeline.FromSeconds(_seekTarget));
 
     /// {
+    ///   責務: [SeekByKeyAsync: キー操作のシークを、ボタンと同じくSeekAsync(Coreへの送信)経路で行う]
+    ///   処理: [
+    ///     1: キー名と現在位置からKaraokeKeyboard.SeekTargetで移動先を求める,
+    ///     2: 対象外のキー(null)は何も送らずfalseを返す,
+    ///     3: 移動先をSeekAsyncへ渡し、trueを返す
+    ///   ]
+    ///   引数: [keyName: キー名(Left/Right/Home等), positionSamples: 現在の表示位置(sample), durationSamples: 曲の長さ(sample)]
+    ///   戻り値: [キーがシークに対応したらtrue、それ以外はfalse]
+    /// }
+    public async Task<bool> SeekByKeyAsync(string keyName, ulong positionSamples, ulong durationSamples)
+    {
+        // 対象外のキーは他の操作へ任せるため、送信しない
+        if (KaraokeKeyboard.SeekTarget(positionSamples, keyName, durationSamples) is not { } sample) return false;
+        await SeekAsync(sample);
+        return true;
+    }
+
+    /// {
     ///   責務: [CommandAsync: コマンドを1件ずつCoreへ送り、結果を同じ受理規則で反映する]
     ///   処理: [
     ///     1: 操作できない状態なら理由を表示して送らない(stopは中断中も可),
