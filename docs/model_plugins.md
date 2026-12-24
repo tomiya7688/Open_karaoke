@@ -111,6 +111,16 @@ Model Adapter
 - モデル重みのライセンス不明
 - Non-Commercial条項を含む
 
+### 導入の流れ（#39 Python 側）
+
+`model_install.py` が、公式パッケージを `models/<id>` へ導入する。
+
+- manifest の `files` は `[{name, url, sha256, size}]` とする（`manifest_version: 1` に追加。既存の検出は未知キーを無視する）。サブフォルダは不可。上限は 64 件、1 件 8 GB、合計 16 GB。
+- 一時フォルダ `<root>/.model-install/` に全件を取得し、全件の SHA-256 を検証してから `models/<id>` へリネームで公開する。
+- 既存フォルダは上書きも削除もしない。内容が違う、または壊れている場合は `model_install_conflict` を返す。
+- 取得は `alignment_backend` の `open_download` と `DownloadPolicy` を使う。許可ホストと全体の時間制限は呼び出し側の `policy` で決める。
+- 未対応（今後の課題）: 壊れた導入の修復・更新・削除の手段、強制終了時の `.model-install/` の自動掃除、REST・Core・service からの呼出し、導入したパッケージの重みを Adapter へ渡す経路、GUI からの導入。
+
 ## User-supplied models / MODs
 
 上記の制限は、Open_karaoke開発チームが公式に配布・推奨するモデルにのみ適用する。
