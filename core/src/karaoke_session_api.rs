@@ -12,9 +12,11 @@
 use std::{
     collections::VecDeque,
     convert::Infallible,
+    future::Future,
     pin::Pin,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     task::{Context, Poll},
+    time::Duration,
 };
 
 use axum::{
@@ -29,8 +31,14 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, broadcast};
-use tokio_stream::{Stream, wrappers::BroadcastStream};
+use tokio::{
+    sync::{OwnedSemaphorePermit, Semaphore, broadcast, watch},
+    time::{Sleep, sleep},
+};
+use tokio_stream::{
+    Stream,
+    wrappers::{BroadcastStream, WatchStream},
+};
 use uuid::Uuid;
 
 use crate::{
@@ -42,13 +50,18 @@ use crate::{
         KaraokeSession, KaraokeSessionRegistry, PresentedStreamSample, ScoringMode, SessionEvent,
         SessionSnapshot,
     },
-    live_scoring::LiveScoreView,
+    live_scoring::{LiveScoreView, LiveScoringStatus},
 };
 
 /// Concurrent karaoke SSE subscriptions across all sessions.
 pub const MAX_KARAOKE_SSE_CONNECTIONS: usize = 8;
 /// Slots of the live broadcast; a subscriber slower than this is closed and must resync.
 const LIVE_EVENT_CAPACITY: usize = crate::karaoke_session::EVENT_LOG_LIMIT;
+/// 終端の状態を送った後、採点の確定値を待つ上限。超えたら購読枠を返すために閉じる。
+const FINAL_SCORE_WAIT: Duration = Duration::from_secs(5);
+
+/// 現行の採点値(session_idとの組)。
+type ScoreSlot = Option<(Uuid, LiveScoreView)>;
 
 /// {
 ///   責務: [`KaraokeSessionHost`: Core1世代の歌唱セッションregistryと状態イベント配信の唯一の入口]
@@ -56,7 +69,7 @@ const LIVE_EVENT_CAPACITY: usize = crate::karaoke_session::EVENT_LOG_LIMIT;
 ///     registry: 非終端1件のみ許すregistry(短いlockで直列化する。lock中にawaitしない),
 ///     live: 遷移ごとのSessionEventを購読者へ流すbroadcast,
 ///     sse_budget: 同時SSE購読の上限(`MAX_KARAOKE_SSE_CONNECTIONS`),
-///     live_score: 現行セッションの音程・採点の現在値(session_idとの組。状態機械の外に置き、event_seqを進めない)
+///     live_score: 現行セッションの音程・採点の現在値(session_idとの組。状態機械の外に置き、event_seqを進めない。最新値だけを保持して購読者へ知らせる)
 ///   ]
 ///   補足: [Controllerはこの型経由でだけ状態を変える。直接registryを持たないのでeventの配信漏れが起きない]
 /// }
@@ -65,7 +78,7 @@ pub struct KaraokeSessionHost {
     registry: Arc<Mutex<KaraokeSessionRegistry>>,
     live: broadcast::Sender<SessionEvent>,
     sse_budget: Arc<Semaphore>,
-    live_score: Arc<Mutex<Option<(Uuid, LiveScoreView)>>>,
+    live_score: Arc<watch::Sender<ScoreSlot>>,
 }
 
 impl KaraokeSessionHost {
@@ -81,22 +94,26 @@ impl KaraokeSessionHost {
             registry: Arc::new(Mutex::new(KaraokeSessionRegistry::new(core_instance_id))),
             live: broadcast::channel(LIVE_EVENT_CAPACITY).0,
             sse_budget: Arc::new(Semaphore::new(MAX_KARAOKE_SSE_CONNECTIONS)),
-            live_score: Arc::new(Mutex::new(None)),
+            live_score: Arc::new(watch::Sender::new(None)),
         }
     }
 
     /// {
     ///   責務: [`set_live_score`: セッションの音程・採点の現在値を置き換える(Controller/採点worker用)]
-    ///   処理: [1: 短いlockで(session_id, view)を保持する(状態機械・eventは変えない)]
+    ///   処理: [1: (session_id, view)を保持する(状態機械・event_seqは変えない), 2: 値が変わった時だけ購読者を起こす]
     ///   引数: [session_id, view]
     ///   戻り値: []
-    ///   副作用: [旧セッションの値は捨てる]
+    ///   副作用: [旧セッションの値は捨てる。SSE購読者へ`live_score`が流れる]
     /// }
     pub fn set_live_score(&self, session_id: Uuid, view: LiveScoreView) {
-        *self
-            .live_score
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some((session_id, view));
+        let next = Some((session_id, view));
+        self.live_score.send_if_modified(|current| {
+            let changed = *current != next;
+            if changed {
+                *current = next;
+            }
+            changed
+        });
     }
 
     /// {
@@ -108,8 +125,7 @@ impl KaraokeSessionHost {
     #[must_use]
     pub fn live_score(&self, session_id: Uuid) -> Option<LiveScoreView> {
         self.live_score
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+            .borrow()
             .as_ref()
             .filter(|(id, _)| *id == session_id)
             .map(|(_, view)| view.clone())
@@ -355,7 +371,7 @@ impl KaraokeSessionHost {
 
     /// {
     ///   責務: [`subscribe`: 取りこぼしなく(購読開始と過去分の取得を同じlockで行い)購読を始める(内部)]
-    ///   処理: [1: SSE予算を確保する(無ければ`None`), 2: lock中に購読を開始する, 3: `after`が有れば過去分またはgapを、無ければ現在のsnapshotを作る]
+    ///   処理: [1: SSE予算を確保する(無ければ`None`), 2: lock中に状態と採点の購読を開始する, 3: `after`が有れば過去分またはgapを、無ければ現在のsnapshotを作る]
     ///   引数: [session_id, after: 受信済みの最後のevent_seq]
     ///   戻り値: [`Result<Option<KaraokeEventStream>, KaraokeError>`: 予算超過ならNone]
     /// }
@@ -395,13 +411,18 @@ impl KaraokeSessionHost {
                 }
             },
         }
-        let closed = backlog.is_empty() && snapshot.state.is_terminal();
+        let ending = backlog.is_empty() && snapshot.state.is_terminal();
         Ok(Some(KaraokeEventStream {
             session_id,
             backlog,
             updates,
+            score_updates: WatchStream::new(self.live_score.subscribe()),
+            score: None,
+            sent_score: None,
             seen,
-            closed,
+            ending,
+            deadline: None,
+            closed: false,
             _permit: permit,
         }))
     }
@@ -429,12 +450,17 @@ enum StreamItem {
 }
 
 /// {
-///   責務: [`KaraokeEventStream`: 1購読分のSSE。終端で閉じ、遅すぎる購読者も閉じて枠を返す]
+///   責務: [`KaraokeEventStream`: 1購読分のSSE。状態と採点を順に流し、終端で閉じ、遅すぎる購読者も閉じて枠を返す]
 ///   フィールド: [
 ///     session_id: 対象セッション(他セッションのeventは捨てる),
 ///     backlog: 接続時に先に送る分,
 ///     updates: 以降のlive event,
+///     score_updates: 採点の現在値の通知(途中の値は最新値へまとめる),
+///     score: このセッションの最新の採点値,
+///     sent_score: 送信済みの採点値(同じ値は送らない),
 ///     seen: 送信済みの最大event_seq(重複を送らない),
+///     ending: 終端状態を送った(残りは採点値だけ),
+///     deadline: 終端後に確定値を待つ期限,
 ///     closed: 閉じた状態,
 ///     _permit: 保持中だけSSE枠を占有する
 ///   ]
@@ -443,9 +469,82 @@ struct KaraokeEventStream {
     session_id: Uuid,
     backlog: VecDeque<StreamItem>,
     updates: BroadcastStream<SessionEvent>,
+    score_updates: WatchStream<ScoreSlot>,
+    score: Option<LiveScoreView>,
+    sent_score: Option<LiveScoreView>,
     seen: u64,
+    ending: bool,
+    deadline: Option<Pin<Box<Sleep>>>,
     closed: bool,
     _permit: OwnedSemaphorePermit,
+}
+
+impl KaraokeEventStream {
+    /// {
+    ///   責務: [`state_event`: 状態系の1件をSSE eventへ変換し、終端なら終了準備に入る(内部)]
+    ///   処理: [1: event名・seq・本文を作る, 2: 終端状態なら`ending`を立てる]
+    ///   引数: [item]
+    ///   戻り値: [SSE event(`id`は`event_seq`)]
+    /// }
+    fn state_event(&mut self, item: StreamItem) -> Event {
+        let (name, seq, payload, terminal) = match item {
+            StreamItem::State(event) => (
+                "state",
+                event.event_seq,
+                serde_json::to_string(&event),
+                event.snapshot.state.is_terminal(),
+            ),
+            StreamItem::Snapshot {
+                event_seq,
+                snapshot,
+            } => (
+                "snapshot",
+                event_seq,
+                serde_json::to_string(&json!({"event_seq": event_seq, "snapshot": snapshot})),
+                snapshot.state.is_terminal(),
+            ),
+            StreamItem::Gap {
+                oldest_event_seq,
+                event_seq,
+                snapshot,
+            } => (
+                "gap",
+                event_seq,
+                serde_json::to_string(&json!({
+                    "oldest_event_seq": oldest_event_seq,
+                    "event_seq": event_seq,
+                    "snapshot": snapshot,
+                })),
+                snapshot.state.is_terminal(),
+            ),
+        };
+        self.ending |= terminal;
+        Event::default()
+            .event(name)
+            .id(seq.to_string())
+            .data(payload.unwrap_or_default())
+    }
+
+    /// {
+    ///   責務: [`score_event`: 未送信の採点値があればSSE eventにする(内部)]
+    ///   処理: [1: 送信済みと同じなら何もしない, 2: event名`live_score`で作る。`id`は付けず再開位置(event_seq)を変えない]
+    ///   引数: []
+    ///   戻り値: [`Option<Event>`]
+    /// }
+    fn score_event(&mut self) -> Option<Event> {
+        if self.score.is_none() || self.score == self.sent_score {
+            return None;
+        }
+        self.sent_score.clone_from(&self.score);
+        let payload = serde_json::to_string(
+            &json!({"session_id": self.session_id, "live_score": self.score}),
+        );
+        Some(
+            Event::default()
+                .event("live_score")
+                .data(payload.unwrap_or_default()),
+        )
+    }
 }
 
 impl Stream for KaraokeEventStream {
@@ -455,10 +554,11 @@ impl Stream for KaraokeEventStream {
     ///   責務: [`poll_next`: 次のSSE eventを返す]
     ///   処理: [
     ///     1: 閉じていれば終了する,
-    ///     2: backlogを先に送る,
-    ///     3: 次にlive eventを取り、別セッション・送信済みseqは捨てる,
+    ///     2: 採点の最新値を取り込む(状態より先に読むことで、後で起きた採点が先の状態を追い越さない),
+    ///     3: backlog、次にlive eventを送る。別セッション・送信済みseqは捨てる,
     ///     4: 取りこぼし(lagged)または送信元終了なら閉じる(クライアントは再接続してsnapshotで復旧),
-    ///     5: 終端状態のeventを送ったら閉じる
+    ///     5: 状態が無ければ未送信の採点値を送る,
+    ///     6: 終端後は採点が確定(active以外)するか期限を過ぎたら閉じる
     ///   ]
     ///   引数: [cx]
     ///   戻り値: [SSE event、待機、または終了]
@@ -469,60 +569,47 @@ impl Stream for KaraokeEventStream {
             if stream.closed {
                 return Poll::Ready(None);
             }
-            let item = if let Some(item) = stream.backlog.pop_front() {
-                item
-            } else {
+            while let Poll::Ready(Some(slot)) = Pin::new(&mut stream.score_updates).poll_next(cx) {
+                stream.score = slot
+                    .filter(|(id, _)| *id == stream.session_id)
+                    .map(|(_, view)| view);
+            }
+            if let Some(item) = stream.backlog.pop_front() {
+                return Poll::Ready(Some(Ok(stream.state_event(item))));
+            }
+            if !stream.ending {
                 match Pin::new(&mut stream.updates).poll_next(cx) {
                     Poll::Ready(Some(Ok(event))) => {
                         if event.session_id != stream.session_id || event.event_seq <= stream.seen {
                             continue;
                         }
                         stream.seen = event.event_seq;
-                        StreamItem::State(event)
+                        return Poll::Ready(Some(Ok(stream.state_event(StreamItem::State(event)))));
                     }
                     Poll::Ready(Some(Err(_)) | None) => {
                         stream.closed = true;
-                        return Poll::Ready(None);
+                        continue;
                     }
-                    Poll::Pending => return Poll::Pending,
+                    Poll::Pending => {}
                 }
-            };
-            let (name, seq, payload, terminal) = match item {
-                StreamItem::State(event) => (
-                    "state",
-                    event.event_seq,
-                    serde_json::to_string(&event),
-                    event.snapshot.state.is_terminal(),
-                ),
-                StreamItem::Snapshot {
-                    event_seq,
-                    snapshot,
-                } => (
-                    "snapshot",
-                    event_seq,
-                    serde_json::to_string(&json!({"event_seq": event_seq, "snapshot": snapshot})),
-                    snapshot.state.is_terminal(),
-                ),
-                StreamItem::Gap {
-                    oldest_event_seq,
-                    event_seq,
-                    snapshot,
-                } => (
-                    "gap",
-                    event_seq,
-                    serde_json::to_string(&json!({
-                        "oldest_event_seq": oldest_event_seq,
-                        "event_seq": event_seq,
-                        "snapshot": snapshot,
-                    })),
-                    snapshot.state.is_terminal(),
-                ),
-            };
-            stream.closed = terminal;
-            return Poll::Ready(Some(Ok(Event::default()
-                .event(name)
-                .id(seq.to_string())
-                .data(payload.unwrap_or_default()))));
+            }
+            if let Some(event) = stream.score_event() {
+                return Poll::Ready(Some(Ok(event)));
+            }
+            if !stream.ending {
+                return Poll::Pending;
+            }
+            let scoring = stream
+                .score
+                .as_ref()
+                .is_some_and(|view| view.status == LiveScoringStatus::Active);
+            let deadline = stream
+                .deadline
+                .get_or_insert_with(|| Box::pin(sleep(FINAL_SCORE_WAIT)));
+            if scoring && deadline.as_mut().poll(cx).is_pending() {
+                return Poll::Pending;
+            }
+            stream.closed = true;
         }
     }
 }
@@ -770,12 +857,13 @@ async fn command(
 }
 
 /// {
-///   責務: [`events`: 状態イベントの上限付きSSE購読]
+///   責務: [`events`: 状態イベントと採点更新の上限付きSSE購読]
 ///   処理: [
 ///     1: 停止中なら503,
 ///     2: `after`(query)または`Last-Event-ID`を読む(不正値は400),
 ///     3: 購読を開始する(同時8本まで、超過は429),
-///     4: `after`なしは現在のsnapshot、ありは続きのeventまたはgapを送り、以降をliveで流す
+///     4: `after`なしは現在のsnapshot、ありは続きのeventまたはgapを送り、以降をliveで流す,
+///     5: 採点が接続されていれば現在値と変化をevent名`live_score`(`id`なし、最新値へまとめる)で流す
 ///   ]
 ///   引数: [state, id, query, headers]
 ///   戻り値: [SSE。未知のidは404]

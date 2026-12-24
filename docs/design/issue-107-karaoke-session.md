@@ -50,7 +50,7 @@
 - `CommandEnvelope { core_instance_id, session_id, command_id, expected_revision, command }`。
 - 結果は `CommandOutcome { disposition: applied | no_op | replayed, snapshot }`。エラーは `KaraokeError`（`code()`で`not_ready` `terminal` `device_unavailable` `stale_revision` `stale_instance` `stale_epoch` `out_of_range` `command_id_conflict` `session_not_found` `session_busy` `not_playing` `position_regressed` `invalid_range` `ledger_full`）。エラーは状態を変えない。成功のみ`command_id`履歴に記録する。
 - `Snapshot`: `session_id, core_instance_id, song_id, state, state_revision, transport_epoch, position_song_sample, position_source(none|committed|presented), duration_samples, scoring_mode, score_eligibility, error_code, stale_rejections`。
-  - 107.6追加（`GET /karaoke-sessions/{id}`の応答のみ。SSE・`current`には載せない。追加のみ）: `live_score{status(unavailable|active|finished), eligible, reason, latest_frame{outcome(accepted|pre_roll|stale_epoch_dropped|outside_timeline), f0_hz, target_midi_note, cent_error, latency, fresh_samples}, result{finality(final|provisional), result}}`。`live_score`は採点が接続されたセッションだけに付く。
+  - 107.6追加（`GET /karaoke-sessions/{id}`の応答とSSEの`live_score`イベント。`current`には載せない。追加のみ）: `live_score{status(unavailable|active|finished), eligible, reason, latest_frame{outcome(accepted|pre_roll|stale_epoch_dropped|outside_timeline), f0_hz, target_midi_note, cent_error, latency, fresh_samples}, result{finality(final|provisional), result}}`。`live_score`は採点が接続されたセッションだけに付く。
 
 ### 遷移表（AC2）
 | 現状態 | play | pause | seek(s) | stop |
@@ -90,7 +90,8 @@ seekは `s < duration_samples` のみ（`out_of_range`）。内部イベント: 
 
 - 失敗は `{"error","code"}`。`code`は`KaraokeError::code()`。HTTP: 未知session=404、`out_of_range`等の値不正=422、状態競合（stale_revision/stale_instance/command_id_conflict/not_ready/terminal/device_unavailable/session_busy）=409。未知フィールド・未知のtype・seekの`song_sample`欠落は4xx。失敗は状態を変えない。
 - クライアントは**セッション作成・準備完了・提示位置・採点区間・中断を報告できない**（routeを作らない）。これらは将来のControllerが`KaraokeSessionHost`経由で行い、位置は提示済みtimestampだけ（AC6）。host経由の変更は同じlock内でイベントを配信し、配信漏れ・順序入替えを防ぐ。
-- SSE: `after`なしは最初にevent名`snapshot`（現在状態と最新`event_seq`）、`after`ありは続きの`state`イベント、ログから落ちていれば`gap`（`oldest_event_seq`と現在snapshot）を送る。以降は`state`をliveで送る。各eventの`id`は`event_seq`。終端状態のeventを送ったら閉じる。購読開始と過去分の取得は同じlockで行い取りこぼさない。遅い購読者（liveの容量64を超過）は静かに落とさずストリームを閉じ、クライアントは再接続して`snapshot`/`gap`で復旧する。
+- SSE: `after`なしは最初にevent名`snapshot`（現在状態と最新`event_seq`）、`after`ありは続きの`state`イベント、ログから落ちていれば`gap`（`oldest_event_seq`と現在snapshot）を送る。以降は`state`をliveで送る。各eventの`id`は`event_seq`。終端状態のeventを送ったら、下記の採点値を送り終えてから閉じる。購読開始と過去分の取得は同じlockで行い取りこぼさない。遅い購読者（liveの容量64を超過）は静かに落とさずストリームを閉じ、クライアントは再接続して`snapshot`/`gap`で復旧する。
+- SSEの採点更新: 採点が接続されたセッションは、現在値と変化をevent名`live_score`（本文`{session_id, live_score}`、`live_score`は`GET`と同じ形）で流す。`id`は付けず、`event_seq`と再開位置を変えない。最新値だけを保持して途中の値はまとめ、同じ値は再送しない（件数64のイベントログには入れない）。終端状態を送った後は、`status`が`active`でなくなった値を送って閉じる。確定しなければ5秒で閉じて購読枠を返す。
 - SSEの同時購読は全セッション合計8本（超過は429 `too_many_subscriptions`）。8は暫定で、実測は107.5。Core停止中（`begin_shutdown`後）のコマンド・購読は503。
 - 世代: 実行ファイルは`CoreSession`のinstance_idを`with_core_instance_id`で渡す。再起動後の新しいhostは旧セッションを知らず、旧世代宛のコマンドは`stale_instance`（AC8）。
 
@@ -108,6 +109,9 @@ seekは `s < duration_samples` のみ（`out_of_range`）。内部イベント: 
 | T9 | 遅い購読者はclose→再取得 | `t9_slow_subscriber_is_closed_and_can_resync` |
 | T10 | 旧世代を復活させない（AC8） | `t10_a_new_core_generation_does_not_know_the_old_session` |
 | T11 | 停止中は503 | `t11_commands_and_subscriptions_are_refused_while_shutting_down` |
+| T12 | 採点更新の順序とGETとの一致 | `t12_score_updates_are_streamed_in_order_and_match_get` |
+| T13 | 作成→再生→停止の後に確定採点が届いて閉じる | `t13_final_score_follows_the_stopped_state_before_the_stream_closes` |
+| T14 | 終端後の確定待ちは期限で閉じる | `t14_a_terminal_stream_does_not_wait_forever_for_the_final_score` |
 
 ## 107.3 Controller（合成のみ・実装済み）
 場所: `core/src/karaoke_controller.rs`、テスト: `core/tests/karaoke_controller.rs`。既存公開APIは変えず追加のみ(`pub mod karaoke_controller`、`KaraokeSessionHost::recover`)。デバイスは開かない。
