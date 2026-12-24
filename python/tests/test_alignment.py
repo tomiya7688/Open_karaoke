@@ -11,6 +11,7 @@ from open_karaoke_analysis.alignment import (
     AlignmentAdapter,
     aggregate_units,
     align_segment,
+    extend_line_ends,
     has_emission_evidence,
 )
 from open_karaoke_analysis.alignment_text import normalized_chars, read_lyrics
@@ -355,3 +356,61 @@ def test_nonfinite_extension_json_is_rejected(case):
     (root / "input.json").write_text(text, encoding="utf-8")
     with pytest.raises(ServiceError):
         read_lyrics(context, "input.json")
+
+
+def test_line_end_extension_is_disabled_by_default(case):
+    """
+    {
+      責務: [test_line_end_extension_is_disabled_by_default: 既定と0指定で出力不変],
+      引数: [case: 整列の入力一式],
+      戻り値: []
+    }
+    """
+    tmp_path, context, adapter, _ = case
+
+    def run(extra):
+        options = adapter.validate_options({"lyrics_artifact": "input.json", **extra})
+        paths = adapter.analyze(context, options)
+        return options, [(tmp_path / path).read_bytes() for path in paths]
+
+    options, outputs = run({})
+    zero_options, zero_outputs = run({"line_end_extension_ms": 0})
+    assert "line_end_extension_ms" not in options and options == zero_options
+    assert outputs == zero_outputs
+
+
+def test_line_end_extension_stops_at_the_next_line_start():
+    """
+    {
+      責務: [test_line_end_extension_stops_at_the_next_line_start: 次の行と音声末尾が上限],
+      引数: [],
+      戻り値: []
+    }
+    """
+
+    def line(line_id, start, end):
+        character = {
+            "char_start": 0,
+            "char_end": 1,
+            "start_sample": start,
+            "end_sample": end,
+            "status": "aligned",
+            "score": 1.0,
+        }
+        return {
+            "id": line_id,
+            "text": "あ",
+            "characters": [character],
+            "asr_start_sample": start,
+            "start_sample": start,
+            "end_sample": end,
+            "status": "aligned",
+            "flags": [],
+        }
+
+    lines = [line("line-1", 0, 1_000), line("line-2", 3_000, 4_000)]
+    extend_line_ends(lines, 500, 10_000, "character")
+    assert [row["end_sample"] for row in lines] == [3_000, 10_000]
+    for row in lines:
+        assert row["characters"][-1]["end_sample"] == row["end_sample"]
+        assert row["words"][-1]["end_sample"] == row["end_sample"]
