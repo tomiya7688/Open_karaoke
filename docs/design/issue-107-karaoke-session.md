@@ -135,7 +135,7 @@ seekは `s < duration_samples` のみ（`out_of_range`）。内部イベント: 
 後続(未実装): MusicDecode/CaptureDispatcher/PlaybackMix worker 組成、CPAL stream error の実機での検出確認。実機品質は未測定。実 SongLibrary 検証・実 device lease・定期駆動は107.3bで実装した。
 
 ## 107.3b 実接続（実装済み・mock出力のみで検証）
-場所: `core/src/karaoke_runtime.rs`(新規)、`karaoke_controller.rs`、`karaoke_session_api.rs`、`lib.rs`、`main.rs`、`song_library/mod.rs`。テスト: `core/tests/karaoke_runtime.rs`(R1-R9)、`core/tests/karaoke_session_api.rs`(R-API1-5)。
+場所: `core/src/karaoke_runtime.rs`(新規)、`karaoke_controller.rs`、`karaoke_session_api.rs`、`lib.rs`、`main.rs`、`song_library/mod.rs`。テスト: `core/tests/karaoke_runtime.rs`(R1-R10)、`core/tests/karaoke_session_api.rs`(R-API1-5)。
 
 範囲(決定済み): 出力は**既定デバイスのみ**(選択UIは#110)。マイクは開いても読まず、**採点・capture anchorは配線しない**(実機ゲートまで。下記「未確定」のとおり)。GUI(C#)は対象外。
 
@@ -159,6 +159,7 @@ seekは `s < duration_samples` のみ（`out_of_range`）。内部イベント: 
 | R7 | デバイス占有でfailed(device_unavailable)、開放後は可 | `r7_a_leased_device_fails_the_second_session` |
 | R8 | デバイスを開けないとfailed | `r8_unopenable_device_fails_the_session` |
 | R9 | stream error→interrupted・返却、復旧しても自動再生なし | `r9_stream_error_interrupts_and_recovery_does_not_autoplay` |
+| R10 | mockの出力先が伴奏を曲順・指定長で受け取り、seek・停止・再開の直後も旧PCM由来の無音を挟まず位置が一致する | `r10_sink_receives_the_accompaniment_in_order_across_seek_and_resume` |
 | R-API1-5 | 作成201・二重作成409・不正本文422・未知曲404・未設定503・guard内 | `create_route_*`(`core/tests/karaoke_session_api.rs`) |
 
 未確認: 実デバイス(WASAPI)での再生・音切れ・実機の提示timestamp、`CpalOutputOpener`の実機動作(Windows)、実マイクを開く副作用(`AudioDeviceStreams::open`は既定入力も開くが、開始も読取もしない)、長時間再生でのfeederの追従。テストの出力はmockで、`AudioIo::render_mock`でcallbackを模擬している。

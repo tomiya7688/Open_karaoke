@@ -48,9 +48,9 @@ playback and ahead of any later monitoring effects.
 Every queued playback frame is tagged with its `ClockEpoch`; `enqueue_stereo_at` also
 tags the source `song_sample` and rejects a stale producer message. The original
 `enqueue_stereo` keeps unpositioned playback available and never invents a song time.
-The output callback consumes at
-most one queued frame per output frame; stale frames become silence and are discarded,
-so epoch changes never make the callback scan an unbounded old queue. Ring occupancy
+The output callback skips
+stale frames (no silence is inserted for them) and emits the next current-epoch frame; the
+extra work is bounded by the fixed ring capacity and needs no lock or allocation. Ring occupancy
 includes stale slots until the output callback drains them. `playback_timestamp()` returns
 the last real PCM presentation as `(epoch, output_sample, song_sample)`; a reader must
 compare its epoch with the current `ClockSession`, because the last presentation can
