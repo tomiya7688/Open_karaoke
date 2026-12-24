@@ -537,6 +537,9 @@ async fn supervise(
 }
 
 #[cfg(test)]
+mod chain_tests;
+
+#[cfg(test)]
 mod tests {
     use super::venv_base_interpreter;
     use std::fs;
