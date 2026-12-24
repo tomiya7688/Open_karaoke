@@ -26,6 +26,13 @@ from .device import resolve_device
 
 
 class AlignmentOptions(BaseModel):
+    """
+    {
+      責務: [AlignmentOptions: 歌詞整列の設定を保持し検証する],
+      フィールド: [line_end_extension_ms: 行末の終了を延ばす量(ミリ秒)。0(既定)は無効]
+    }
+    """
+
     model_config = ConfigDict(extra="forbid", strict=True)
     lyrics_artifact: str = Field(min_length=1, max_length=1024)
     reference_lyrics_artifact: str | None = Field(default=None, min_length=1, max_length=1024)
@@ -38,6 +45,7 @@ class AlignmentOptions(BaseModel):
     joint_realign: bool = False
     substitute_unsupported: bool = False
     onset_timing: bool = False
+    line_end_extension_ms: int = Field(default=0, ge=0, le=5_000)
 
     @field_validator("device")
     @classmethod
@@ -157,6 +165,47 @@ def extend_to_next_onset(rows: list[dict]) -> None:
         gap = following["start_sample"] - row["end_sample"]
         if 0 < gap <= HOLD_MAX_SAMPLES:
             row["end_sample"] = following["start_sample"]
+
+
+def extend_line_ends(lines: list[dict], extension_ms: int, duration: int, unit_kind: str) -> None:
+    """
+    {
+      責務: [extend_line_ends: 整列済みの行の最後の文字の終了を、指定量まで延ばす],
+      処理: [
+        1: 後続行の公開開始(未整列の行はASR区間の開始)と音声の長さから上限を決める,
+        2: 上限を超えない範囲で最後の文字と行の終了を延ばし、単位を作り直す
+      ],
+      引数: [
+        lines: 区間の順の整列結果。その場で更新する,
+        extension_ms: 延長量(ミリ秒)。0は何もしない,
+        duration: 音声の長さ(48 kHz sample),
+        unit_kind: 単位の区切り方
+      ],
+      戻り値: [],
+      副作用: [linesのend_sample・characters・words・flagsを更新する],
+      補足: [
+        未整列の行は延ばさない。次の行と既に重なる行も延ばさず、縮めもしない。
+        延ばした値は推定で、観測区間(observed_span)は変えない
+      ]
+    }
+    """
+    extension = extension_ms * RATE // 1000
+    if not extension:
+        return
+    limit = duration
+    # 後ろから走査し、後続行の開始の最小値を上限として持ち回る。
+    for line in reversed(lines):
+        if line["status"] == "aligned":
+            end = min(line["end_sample"] + extension, limit)
+            if end > line["end_sample"]:
+                line["characters"][-1]["end_sample"] = line["end_sample"] = end
+                line["words"] = aggregate_units(
+                    line["text"], line["characters"], unit_kind, line["id"]
+                )
+                line["flags"].append("line_end_extended")
+            limit = min(limit, line["start_sample"])
+        else:
+            limit = min(limit, line["asr_start_sample"])
 
 
 def aggregate_units(text: str, characters: list[dict], kind: str, segment_id: str) -> list[dict]:
@@ -378,7 +427,7 @@ class AlignmentAdapter:
     def validate_options(self, options: dict[str, Any]) -> dict[str, Any]:
         """
         {
-          責務: [validate_options: 整列の設定を検証する。無効な既定のjoint_realignは設定から除く]
+          責務: [validate_options: 整列の設定を検証する。無効な既定の任意機能は設定から除く]
           処理: [1: スキーマ検証, 2: 無効ならキーを除き従来の設定・指紋と同一にする]
           引数: [options: 利用者が指定した設定]
           戻り値: [検証済みの設定dict]
@@ -388,7 +437,12 @@ class AlignmentAdapter:
         parsed = validate_adapter_options(
             AlignmentOptions, options, "Invalid lyric alignment options"
         )
-        for flag in ("joint_realign", "substitute_unsupported", "onset_timing"):
+        for flag in (
+            "joint_realign",
+            "substitute_unsupported",
+            "onset_timing",
+            "line_end_extension_ms",
+        ):
             if not parsed.get(flag):
                 # 既定(無効)の時はキーごと除き、成果物・指紋を従来とバイト単位で同一に保つ。
                 parsed.pop(flag, None)
@@ -398,7 +452,10 @@ class AlignmentAdapter:
         """
         {
           責務: [analyze: 歌詞区間を行・文字単位に強制整列し、有効なら重なる行を共同再整列する]
-          処理: [1: 検査, 2: 区間ごとにCTC整列, 3: 有効時のみ重なる行を共同再整列, 4: 成果物を書く]
+          処理: [
+            1: 検査, 2: 区間ごとにCTC整列, 3: 有効時のみ重なる行を共同再整列,
+            4: 有効時のみ行末の終了を延ばす, 5: 成果物を書く
+          ]
           引数: [context: 実行文脈, options: 検証済みの設定]
           戻り値: [書いたartifactの相対パス(有効時はalignment_repair.jsonを含む)]
           副作用: [artifact書込み]
@@ -502,6 +559,13 @@ class AlignmentAdapter:
                         lines, repairs = repair_overlaps(
                             lines, audio, backend, options, context.checkpoint
                         )
+                # 再整列で時刻が確定した後に延ばす(既定の0では何もしない)。
+                extend_line_ends(
+                    lines,
+                    options.get("line_end_extension_ms", 0),
+                    duration,
+                    options["unit_kind"],
+                )
                 canonical, items = [], []
                 for segment, line in zip(original["segments"], lines, strict=True):
                     timed = line["status"] == "aligned"

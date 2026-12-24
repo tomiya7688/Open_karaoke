@@ -117,6 +117,10 @@ reference that differs from ASR is a review candidate, **not silently substitute
 This initial implementation does not recover omitted verses or force-align a whole
 untimed song from reference text alone: it requires coarse ASR windows from Issue #7.
 
+### 行末の延長（既定は無効）
+
+`AlignmentOptions.line_end_extension_ms`（0〜5000 ms、既定 0）を指定すると、整列済みの行の最後の文字と行の終了を延ばす。延ばす先は、後続行の公開開始の最小値と音声の長さまでに制限する。すでに次の行と重なる行は延ばさず、縮めもしない。未整列の行は延ばさない。`observed_span` は変えず、延長した単位には `line_end_extended` を付ける。既定の 0 では従来の出力と一致する（設定と指紋を含む）。実データでの適正値は、未測定。
+
 ## Bounds / reproducibility
 
 Audio: 48 kHz float32 mono/stereo WAV, <=1 h, with a private hashed snapshot.
