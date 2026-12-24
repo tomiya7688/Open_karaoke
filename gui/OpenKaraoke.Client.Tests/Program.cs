@@ -81,6 +81,7 @@ internal static class Program
             ("leave the singer pitch track empty when live_score is null", () => SingerPitchTrackTests.NullScore()),
             ("read live_score from the session snapshot and treat it as null when omitted", () => SingerPitchTrackTests.LiveScoreJson()),
             ("map pitch line points to the normalized axis", () => PitchLineLayoutTests.Anchors()),
+            ("map the geometric middle of the pitch band to the axis middle and clamp outside it", () => PitchLineLayoutTests.Logarithmic()),
             ("break the pitch line at points without a vertical position", () => PitchLineLayoutTests.Unvoiced()),
             ("return no pitch lines for empty input", () => PitchLineLayoutTests.Empty()),
             ("map the pitch axis endpoints and geometric middle over log2 scale", () => PitchAxisTests.Anchors()),

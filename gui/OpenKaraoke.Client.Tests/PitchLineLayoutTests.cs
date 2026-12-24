@@ -26,6 +26,30 @@ internal static class PitchLineLayoutTests
     }
 
     /// {
+    ///   責務: [Logarithmic: 幾何平均の周波数が縦位置0.5になり、帯域外の周波数が端にクランプされることを確かめる]
+    ///   処理: [
+    ///     1: 80Hzと1000Hzの幾何平均(約282.84Hz)の点を変換し、Yが0.5になることを確かめる,
+    ///     2: 帯域外の40Hzと5000Hzの点を変換し、Yが0.0と1.0にクランプされることを確かめる
+    ///   ]
+    ///   引数: []
+    ///   戻り値: []
+    /// }
+    internal static Task Logarithmic()
+    {
+        var geometricMiddle = Math.Sqrt(PitchAxis.LowHz * PitchAxis.HighHz);
+        var runs = new List<IReadOnlyList<PitchPoint>>
+        {
+            new[] { new PitchPoint(0.1, geometricMiddle), new PitchPoint(0.2, 40), new PitchPoint(0.3, 5000) },
+        };
+        var lines = PitchLineLayout.Layout(runs);
+        Check(lines.Count == 1 && lines[0].Count == 3, "Out-of-band points should stay in the line.");
+        Check(Math.Abs(lines[0][0].Y - 0.5) < 1e-9, "The geometric middle should map to Y=0.5.");
+        Check(lines[0][1].Y == 0.0, "Pitch below the band should clamp to Y=0.");
+        Check(lines[0][2].Y == 1.0, "Pitch above the band should clamp to Y=1.");
+        return Task.CompletedTask;
+    }
+
+    /// {
     ///   責務: [Unvoiced: 縦位置が決まらない点(0Hz・NaN)で線が区切られることを確かめる]
     ///   処理: [1: 有声・不正・有声の3点を変換し、2本に分かれることを確かめる]
     ///   引数: []
