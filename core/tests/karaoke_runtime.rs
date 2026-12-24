@@ -454,3 +454,120 @@ fn r9_stream_error_interrupts_and_recovery_does_not_autoplay() {
     });
     assert_eq!(resumed.state, KaraokeState::Playing);
 }
+
+/// {
+///   責務: [`ramp_frame`: 曲位置ごとに値が異なる伴奏の期待値を作る(順序の照合用)]
+///   処理: [1: 位置/256を左、符号反転を右にする(f32で誤差なく表せる)]
+///   引数: [position: 曲sample位置(128未満)]
+///   戻り値: [`[f32; 2]`: stereoの期待値]
+/// }
+fn ramp_frame(position: u16) -> [f32; 2] {
+    let value = f32::from(position) / 256.0;
+    [value, -value]
+}
+
+/// {
+///   責務: [`write_ramp`: 公開済みの伴奏WAVのPCMを、同じ大きさのまま位置ごとに異なる値へ書き換える]
+///   処理: [1: 末尾のdata領域(曲長分)を`ramp_frame`で上書きする]
+///   引数: [env]
+///   戻り値: []
+///   副作用: [一時領域の伴奏ファイルを書き換える]
+/// }
+fn write_ramp(env: &Env) {
+    let path = env
+        .songs
+        .join(env.song.to_string())
+        .join("audio/accompaniment.wav");
+    let mut bytes = fs::read(&path).unwrap();
+    let start = bytes.len() - usize::try_from(DURATION).unwrap() * 8;
+    let pcm = (0..u16::try_from(DURATION).unwrap())
+        .flat_map(ramp_frame)
+        .flat_map(f32::to_le_bytes);
+    for (target, value) in bytes[start..].iter_mut().zip(pcm) {
+        *target = value;
+    }
+    fs::write(&path, bytes).unwrap();
+}
+
+/// {
+///   責務: [`wait_queued`: feeder threadがqueueへ指定数を積むまで待つ(描画結果を決定的にする)]
+///   処理: [1: 占有slot数が一致するまで待つ。2秒で失敗]
+///   引数: [audio, frames: 旧世代の残りを含む期待占有数]
+///   戻り値: []
+/// }
+fn wait_queued(audio: &AudioIo, frames: usize) {
+    let started = Instant::now();
+    while audio.counters().output_queued_frames != frames {
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "queued {} frames, expected {frames}",
+            audio.counters().output_queued_frames
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// {
+///   責務: [`render_and_check`: mockの出力先が受け取ったPCMの順序と長さ、反映された再生位置を照合する]
+///   処理: [1: from..to分を1回で描画する 2: 値を`ramp_frame`とbit単位で比較する 3: pumpして位置がtoであることを確認する]
+///   引数: [env, session, from: 期待する最初の曲sample, to: 期待する終端(含まない)]
+///   戻り値: [`SessionSnapshot`: pump後の状態]
+/// }
+fn render_and_check(env: &Env, session: Uuid, from: u16, to: u16) -> SessionSnapshot {
+    let mut output = vec![0.0_f32; usize::from(to - from) * 2];
+    env.opener.audio().render_mock(&mut output, 2);
+    let received: Vec<u32> = output.iter().map(|value| value.to_bits()).collect();
+    let expected: Vec<u32> = (from..to).flat_map(ramp_frame).map(f32::to_bits).collect();
+    assert_eq!(received, expected, "sink PCM for {from}..{to}");
+    env.controller.pump();
+    let snapshot = env.host.snapshot(session).unwrap();
+    assert_eq!(snapshot.position_song_sample, u64::from(to));
+    assert_eq!(snapshot.position_source, PositionSource::Presented);
+    snapshot
+}
+
+/// R10: 出力先は伴奏を曲順に受け取り、seek・停止・再開の直後も旧PCMの無音を挟まず指定位置から続く。
+#[test]
+fn r10_sink_receives_the_accompaniment_in_order_across_seek_and_resume() {
+    let env = env();
+    write_ramp(&env);
+    let session = env
+        .controller
+        .start(env.song, ScoringMode::Practice)
+        .unwrap()
+        .session_id;
+
+    // 曲頭から再生する。
+    send(&env, session, KaraokeCommand::Play);
+    env.controller.pump();
+    let audio = env.opener.audio();
+    wait_queued(&audio, 128);
+    render_and_check(&env, session, 0, 16);
+
+    // 再生中のseek: 旧世代の残り112に新世代の64が積まれる。
+    send(&env, session, KaraokeCommand::Seek { song_sample: 64 });
+    env.controller.pump();
+    wait_queued(&audio, 112 + 64);
+    render_and_check(&env, session, 64, 72);
+
+    // 停止して再開: 保持している位置から送り直す。
+    send(&env, session, KaraokeCommand::Pause);
+    env.controller.pump();
+    send(&env, session, KaraokeCommand::Play);
+    env.controller.pump();
+    wait_queued(&audio, 56 + 56);
+    render_and_check(&env, session, 72, 80);
+
+    // 停止中のseek後の再開は、曲末まで流してfinishedになる。
+    send(&env, session, KaraokeCommand::Pause);
+    env.controller.pump();
+    let seeked = send(&env, session, KaraokeCommand::Seek { song_sample: 100 });
+    assert_eq!(seeked.position_song_sample, 100);
+    env.controller.pump();
+    send(&env, session, KaraokeCommand::Play);
+    env.controller.pump();
+    wait_queued(&audio, 48 + 28);
+    let finished = render_and_check(&env, session, 100, 128);
+    assert_eq!(finished.state, KaraokeState::Finished);
+    assert!(!env.controller.holds_lease());
+}

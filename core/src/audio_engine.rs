@@ -571,7 +571,7 @@ impl AudioIo {
 
     /// {
     ///   責務: [render: callbackの出力PCMを現epochから作り提示時刻を記録する]
-    ///   処理: [1: 再生状態を確認する, 2: 各frameの世代を照合し旧frameを無音化する, 3: counterと最後の提示時刻を公開する]
+    ///   処理: [1: 再生状態を確認する, 2: 各frameの世代を照合し旧frameを読み飛ばす, 3: counterと最後の提示時刻を公開する]
     ///   引数: [samples: device出力, channels: device channel数]
     ///   戻り値: []
     /// }
@@ -659,13 +659,21 @@ impl AudioIo {
 
     /// {
     ///   責務: [`pop_music_frame`: 現epochの伴奏1frameを取り出し、無ければ無音として数える]
-    ///   処理: [1: ringから取り出す, 2: 旧epochなら無音にする, 3: 提示時刻とunderrunを記録する]
+    ///   処理: [1: 旧epochのframeは読み飛ばして現epochの最初のframeを取り出す, 2: 無ければ無音にする, 3: 提示時刻とunderrunを記録する]
     ///   引数: [progress: このcallbackの出力位置と記録]
     ///   戻り値: [`[左, 右]`のPCM]
+    ///   補足: [seek・再開後に旧PCMが1frameずつ無音を作らないようにする。読み飛ばしはringの容量で上限が決まり、確保もlockもしない]
     /// }
     fn pop_music_frame(&self, progress: &mut RenderProgress) -> [f32; 2] {
-        let epoch = self.shared.clock_epoch.load(Ordering::Acquire);
-        let stereo = self.shared.output.pop().filter(|item| item.epoch == epoch);
+        // epochはpopの後に読む。読み取り中に世代が進んでも、新世代のframeは捨てない。
+        let (stereo, epoch) = loop {
+            let item = self.shared.output.pop();
+            let epoch = self.shared.clock_epoch.load(Ordering::Acquire);
+            match item {
+                Some(item) if item.epoch != epoch => {}
+                item => break (item, epoch),
+            }
+        };
         let pcm = stereo.as_ref().map_or([0.0, 0.0], |item| item.samples);
         if let Some(item) = stereo {
             progress.last_presentation = Some(if item.sample_position == UNKNOWN_SONG_SAMPLE {
@@ -1045,7 +1053,7 @@ mod tests {
 
     /// {
     ///   責務: [`epoch_transition_discards_queued_output_and_rejects_old_producers`: 世代変更後のqueue分離を検査する]
-    ///   処理: [1: 旧epochのpresentationを記録する, 2: epochを進める, 3: `古いqueueを無音として捨て新PCMだけを出す`]
+    ///   処理: [1: 旧epochのpresentationを記録する, 2: epochを進める, 3: `古いqueueを無音を挟まず読み飛ばして新PCMを出し、尽きた後は無音にする`]
     ///   引数: []
     ///   戻り値: []
     /// }
@@ -1081,13 +1089,13 @@ mod tests {
         io.render_mock(&mut output, 2);
         assert_eq!(
             output.map(f32::to_bits),
-            [0.0_f32, 0.0, 0.5, -0.5, 0.5, -0.5].map(f32::to_bits)
+            [0.5_f32, -0.5, 0.5, -0.5, 0.0, 0.0].map(f32::to_bits)
         );
         assert_eq!(
             io.playback_timestamp(),
             Some(super::AudioPlaybackTimestamp {
                 epoch: new_epoch,
-                output_sample: 3,
+                output_sample: 2,
                 song_sample: 81,
             })
         );

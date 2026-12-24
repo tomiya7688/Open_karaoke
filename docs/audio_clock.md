@@ -182,9 +182,10 @@ consumers use `read_microphone_timestamped` and receive
 position counts dropped capture frames, making discontinuities visible to the scoring
 worker. Both paths carry raw PCM before monitoring effects.
 
-The realtime output callback discards at most one stale queued frame per requested output
-frame, writing silence for each discarded slot. This bounds callback work by its device
-buffer size. The capture consumer discards stale queued frames outside the callback. Queue
+The realtime output callback skips stale queued frames without emitting silence for them,
+so output resumes with the new PCM right after a seek or resume. The extra callback work is
+bounded by the fixed ring capacity (producers of an old epoch are rejected), and it neither
+allocates nor locks. The capture consumer discards stale queued frames outside the callback. Queue
 occupancy can include stale slots until those readers drain them. A playback presentation
 snapshot remains tagged with its original epoch until new PCM is output; consumers must
 reject it when it does not match the current epoch. The owner must stop the old WAV feeder
