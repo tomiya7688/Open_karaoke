@@ -34,6 +34,7 @@ public sealed record ScoreSectionInfo(
 
 /// {
 ///   責務: [NoteGrade: ノート1つの判定段階]
+///   フィールド: [Excellent: 優秀, Good: 良い, Fair: 普通, Miss: 不足]
 ///   補足: [段階の閾値は ScoreSummaryModel に置く。閾値は未校正の暫定値]
 /// }
 public enum NoteGrade
