@@ -42,7 +42,8 @@
 | #109 実効モデル固定 | 109.1〜109.4 実装（Python側・Core転送・GUI表示・fail closed比較と weight digest 記録）。数値・精度は未主張 | [quality and ux design](../quality_and_ux_design.md) | #17 #36 #41 | 同上 |
 | #110 初回UX | 設計書統合済み・実装は後続 | [quality and ux design](../quality_and_ux_design.md) | #12 #13 #16 #17 #39 #40 #41 #43 | 同上 |
 | GPU優先推論 | 実装済み（device=auto・OOMフォールバック。torchモックのみ・このブランチで実機GPU未確認） | [GPU優先推論](gpu-first-inference.md) | #6 #7 #8 | 実機GPUでの精度・VRAM測定 |
-| #58 PR整理 / #66 Python CA / #67 署名 | 運用・セキュリティ | [Development](../development.md#python-trust-tooling-66) | - | 設計書不要（コード設計を伴わない） |
+| #58 PR整理 | 残件棚卸し済み（閉じた未統合PR 7件） | [#58 PRバックログ](issue-58-pr-backlog.md) | - | S1: #77と#117の差分比較 |
+| #66 Python CA / #67 署名 | 運用・セキュリティ | [Development](../development.md#python-trust-tooling-66) | - | 設計書不要（コード設計を伴わない） |
 
 ## 依存順（歌えるE2Eまでの推奨）
 
