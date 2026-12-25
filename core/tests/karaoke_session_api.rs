@@ -1117,3 +1117,28 @@ async fn t14_a_terminal_stream_does_not_wait_forever_for_the_final_score() {
     assert_eq!(read_events(&mut stream, 2).await[1].0, "live_score");
     assert_closed(&mut stream, Duration::from_secs(8)).await;
 }
+
+/// T15: 未発行のevent_seqからの再開は、黙って待たせず`gap`と現在snapshotを返し、以降の状態も届く。
+#[tokio::test]
+async fn t15_a_future_resume_position_is_reported_as_a_gap() {
+    let f = fixture();
+    // preparing(1) ready(2)
+    let response = open_events(&f.router, f.session, "?after=99").await;
+    let mut stream = response.into_body().into_data_stream();
+    let gap = read_events(&mut stream, 1).await;
+    assert_eq!(gap[0].0, "gap");
+    assert_eq!(gap[0].1["event_seq"], 2);
+    assert_eq!(gap[0].1["oldest_event_seq"], 1);
+    assert_eq!(gap[0].1["snapshot"]["state"], "ready");
+
+    send(
+        &f,
+        json!({"type": "play"}),
+        Uuid::new_v4(),
+        revision(&f).await,
+    )
+    .await;
+    let next = read_events(&mut stream, 1).await;
+    assert_eq!(next[0].0, "state");
+    assert_eq!(next[0].1["event_seq"], 3);
+}
