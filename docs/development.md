@@ -92,14 +92,16 @@ models, Linux and packaging.
 
 ## Python trust tooling (#66)
 
-Every Python environment that installs project dependencies must use `pip >= 26.2.2` and
-`certifi >= 2026.10.19`. `uv >= 0.13.4` and `sigstore >= 4.5.1` are required only when used;
+Every Python environment that installs project dependencies must use `pip >= 26.3.1` and
+`certifi >= 2026.11.20`. `uv >= 0.14.0` and `sigstore >= 4.6.0` are required only when used;
 the repository uses neither today. Upgrade first, then verify:
 
 ```powershell
-python -m pip install --upgrade "pip>=26.2.2" "certifi>=2026.10.19"
+python -m pip install --upgrade "pip>=26.3.1" "certifi>=2026.11.20"
 python scripts/check_python_trust.py
 ```
+
+版の根拠（2026-12-25 時点で PyPI の index から確認。yanked 版は除外される）: pip 26.3.1 / certifi 2026.11.20 / uv 0.14.0 / sigstore 4.6.0 を最小版とした。それぞれの公式リリースは https://pypi.org/project/pip/26.3.1/ 、https://pypi.org/project/certifi/2026.11.20/ 、https://pypi.org/project/uv/0.14.0/ 、https://pypi.org/project/sigstore/4.6.0/ 。旧最小版（pip 26.2.2 / certifi 2026.10.19 / uv 0.13.4 / sigstore 4.5.1）より新しく、同じ index に存在する最新の正式版を採った。脆弱性情報（advisory）の照合は未実施。
 
 `check_python_trust.py` prints the Python executable, the pip/certifi/uv/sigstore versions, the
 CA bundle that certifi resolves to, the standard-library default verify paths and any
