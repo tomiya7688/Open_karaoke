@@ -31,7 +31,7 @@
 | #37 外部MIDI | 実装あり（実MIDI corpus未評価） | [MIDI import](../midi_import.md) | #3 #11 | 実MIDIでの評価 |
 | #38 任意編集 | 38.1〜38.4実装済み（検証・保存・`PATCH /songs/{id}`・GUI編集UI）（P3） | [#38設計](issue-38-note-editor.md) | #3 #15 #16 | 38.5 |
 | #39 Windows配布 | 配布候補zipのみ（39.1 配置解決実装済み） | [#39設計](issue-39-windows-packaging.md) | #15 #17 #67 | 39.2 |
-| #40 クロック/遅延 | 合成契約済み。物理校正未 | [Audio clock](../audio_clock.md)、[実装単位](../implementation_plan.md#40の実装単位p0は空けておく) | #12 | plan記載の次単位 |
+| #40 クロック/遅延 | 合成契約済み。物理校正未 | [#40契約](issue-40-clock-contract.md)、[Audio clock](../audio_clock.md)、[実装単位](../implementation_plan.md#40の実装単位p0は空けておく) | #12 | plan記載の次単位 |
 | #41 Core API保護 | 一部実装（PR #95統合済み） | [Core API](../core_api.md)、[実装単位](../implementation_plan.md#41の実装単位p0は空けておく) | #2 #15 | plan記載の次単位 |
 | #42 実歌唱データ | 一部実装 | [データセット](../dataset_evaluation.md)、[実装単位](../implementation_plan.md#42の実装単位p0は空けておく) | #18 | plan記載の次単位 |
 | #42 権利確認済みコーパス候補 | 設計のみ（候補表・利用条件の整理。データ未取得） | [権利確認済みコーパス候補](../licensed_corpus_candidates.md) | #42 | 未確認の利用条件を一次資料で確認 |
