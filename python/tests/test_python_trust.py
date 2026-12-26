@@ -13,7 +13,7 @@ SPEC = importlib.util.spec_from_file_location(
 trust = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(trust)
 
-GOOD = {"pip": "26.2.2", "certifi": "2026.10.19", "uv": None, "sigstore": None}
+GOOD = {"pip": "26.3.1", "certifi": "2026.11.20", "uv": None, "sigstore": None}
 
 
 @pytest.mark.parametrize(
@@ -94,19 +94,19 @@ def test_parse_version_rejects_unrecognized_text(text):
 
 def test_minimum_and_newer_versions_pass():
     assert trust.find_problems(GOOD) == []
-    newer = {**GOOD, "pip": "26.3.0", "certifi": "2026.11.1", "uv": "0.13.4", "sigstore": "4.5.1"}
+    newer = {**GOOD, "pip": "26.4.0", "certifi": "2026.12.1", "uv": "0.14.1", "sigstore": "4.6.1"}
     assert trust.find_problems(newer) == []
-    assert trust.find_problems({**GOOD, "pip": "26.2.2+local"}) == []
+    assert trust.find_problems({**GOOD, "pip": "26.3.1+local"}) == []
 
 
 @pytest.mark.parametrize(
     ("package", "version"),
     [
-        ("pip", "26.2.1"),
-        ("pip", "26.2.2rc1"),
-        ("certifi", "2026.10.18"),
-        ("uv", "0.13.3"),
-        ("sigstore", "4.5.0"),
+        ("pip", "26.3.0"),
+        ("pip", "26.3.1rc1"),
+        ("certifi", "2026.11.19"),
+        ("uv", "0.13.17"),
+        ("sigstore", "4.5.1"),
     ],
 )
 def test_older_versions_are_reported(package, version):
@@ -173,7 +173,7 @@ def test_main_reports_the_actual_trust_sources(monkeypatch, capsys, tmp_path):
     code, output, bundle = run_main(monkeypatch, capsys, GOOD, tmp_path)
     assert code == 0
     assert f"certifi CA bundle: {bundle} (exists=True)" in output
-    assert "pip: 26.2.2" in output and "uv: not installed" in output
+    assert "pip: 26.3.1" in output and "uv: not installed" in output
     assert "ssl default cafile" in output
     assert "ERROR" not in output and "WARNING" not in output
 
@@ -181,13 +181,13 @@ def test_main_reports_the_actual_trust_sources(monkeypatch, capsys, tmp_path):
 def test_main_fails_for_an_outdated_environment(monkeypatch, capsys, tmp_path):
     code, output, _ = run_main(monkeypatch, capsys, {**GOOD, "pip": "26.1.2"}, tmp_path)
     assert code == 1
-    assert "ERROR: pip 26.1.2 is older than 26.2.2" in output
+    assert "ERROR: pip 26.1.2 is older than 26.3.1" in output
 
 
 def test_main_fails_when_a_required_package_is_missing(monkeypatch, capsys, tmp_path):
     code, output, _ = run_main(monkeypatch, capsys, {**GOOD, "pip": None}, tmp_path)
     assert code == 1
-    assert "ERROR: pip is not installed (need >= 26.2.2)" in output
+    assert "ERROR: pip is not installed (need >= 26.3.1)" in output
 
 
 def test_main_fails_when_the_ca_bundle_is_missing_or_empty(monkeypatch, capsys, tmp_path):
@@ -265,7 +265,7 @@ def test_step_blocks_ignores_comments_and_keeps_multiline_steps():
 def test_the_trust_action_upgrades_before_verifying_from_the_workspace():
     action = REPO / ".github" / "actions" / "python-trust" / "action.yml"
     text = action.read_text(encoding="utf-8")
-    assert "pip>=26.2.2" in text and "certifi>=2026.10.19" in text
+    assert "pip>=26.3.1" in text and "certifi>=2026.11.20" in text
     upgrade = text.index("pip install --upgrade")
     verify = text.index("check_python_trust.py")
     assert upgrade < verify
@@ -297,7 +297,7 @@ def test_every_python_setup_is_immediately_followed_by_the_trust_action():
 def test_local_scripts_upgrade_and_verify_before_every_package_install():
     for name in ("check.ps1", "build.ps1"):
         lines = (REPO / "scripts" / name).read_text(encoding="utf-8").splitlines()
-        upgrade = next(i for i, line in enumerate(lines) if "pip>=26.2.2" in line)
+        upgrade = next(i for i, line in enumerate(lines) if "pip>=26.3.1" in line)
         verify = next(i for i, line in enumerate(lines) if "check_python_trust.py" in line)
         installs = [i for i, line in enumerate(lines) if "pip install" in line and i != upgrade]
         assert installs, name
