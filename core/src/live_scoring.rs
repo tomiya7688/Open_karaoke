@@ -20,8 +20,8 @@ use crate::{
 };
 
 /// {
-///   責務: [`Finality`: 結果が確定か暫定かを表す。練習・格下げ済みは暫定、連続の通し歌唱だけ確定]
-///   フィールド: [provisional: 暫定(練習/seek等で格下げ), final_: 確定(通し歌唱)]
+///   責務: [`Finality`: 結果が確定か暫定かを表す。練習・格下げ済み・遅延未測定は暫定、遅延が分かる連続の通し歌唱だけ確定]
+///   フィールド: [provisional: 暫定(練習/seek等で格下げ/遅延`Unknown`), final_: 確定(通し歌唱)]
 /// }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -172,13 +172,14 @@ pub struct LiveResult {
 
 /// {
 ///   責務: [`LiveScorer`: 推定器・時刻写像・採点timeline・台帳を1つのworker用の部品として束ねる]
-///   フィールド: [estimator: F0推定器, scoring: 採点セッション, latest: 直近に完成したframeの結果(表示用)]
+///   フィールド: [estimator: F0推定器, scoring: 採点セッション, latest: 直近に完成したframeの結果(表示用), unknown_latency_scored: 遅延`Unknown`のframeを1つでも採点へ取り込んだか]
 ///   補足: [継承を使わず保持・委譲する。ここではallocation/IO/lockを音声callbackへ持ち込まない(workerが呼ぶ)]
 /// }
 pub struct LiveScorer<E: PitchEstimator> {
     estimator: E,
     scoring: ScoringSession,
     latest: Option<ScoredFrame>,
+    unknown_latency_scored: bool,
 }
 
 impl<E: PitchEstimator> LiveScorer<E> {
@@ -194,6 +195,7 @@ impl<E: PitchEstimator> LiveScorer<E> {
             estimator,
             scoring,
             latest: None,
+            unknown_latency_scored: false,
         }
     }
 
@@ -254,7 +256,7 @@ impl<E: PitchEstimator> LiveScorer<E> {
 
     /// {
     ///   責務: [`score_sample`: `push`の本体。直近frameの保持は呼び出し側で行う(内部)]
-    ///   処理: [`push`と同じ]
+    ///   処理: [`push`と同じ。採点へ取り込んだframeの遅延が`Unknown`なら記録する]
     ///   引数: [clock, credit, sample]
     ///   戻り値: [`Result<Option<ScoredFrame>, LiveScoringError>`]
     /// }
@@ -297,6 +299,8 @@ impl<E: PitchEstimator> LiveScorer<E> {
             .map_err(LiveScoringError::Scoring)?;
         let mut fresh_samples = 0;
         if matches!(outcome, FrameOutcome::Accepted(_)) {
+            // 加点に失敗しても採点slotには残るため、台帳登録の前に記録する。
+            self.unknown_latency_scored |= mapped.latency == LatencyCalibration::Unknown;
             let hop = u64::from(self.estimator.hop_samples());
             match credit.credit(frame.song_sample, frame.song_sample + hop) {
                 Ok(fresh) => fresh_samples = fresh.iter().map(|(start, end)| end - start).sum(),
@@ -398,22 +402,23 @@ impl<E: PitchEstimator> LiveScorer<E> {
 
     /// {
     ///   責務: [finish: 現時点の結果を、資格に応じて確定/暫定として返す]
-    ///   処理: [1: 資格がWholeSongなら確定、Practice/Downgradedなら暫定にする, 2: 採点結果を添える]
+    ///   処理: [1: 採点結果を作る, 2: 資格がWholeSongで、取り込んだframeがあり、その遅延がすべて`Unknown`以外なら確定にする, 3: それ以外は暫定にする]
     ///   引数: [eligibility: セッションの`score_eligibility`]
     ///   戻り値: [`LiveResult`]
-    ///   補足: [格下げ済み(seek・中断)の結果は確定として扱わない。練習の結果も暫定のまま]
+    ///   補足: [格下げ済み(seek・中断)と練習の結果は暫定。遅延`Unknown`のframeが混ざる結果と、取り込みが0件で遅延を確認できない結果も暫定]
     /// }
     #[must_use]
     pub fn finish(&self, eligibility: ScoreEligibility) -> LiveResult {
-        let finality = if eligibility == ScoreEligibility::WholeSong {
+        let result = self.scoring.result();
+        let finality = if eligibility == ScoreEligibility::WholeSong
+            && result.frames.accepted > 0
+            && !self.unknown_latency_scored
+        {
             Finality::Final
         } else {
             Finality::Provisional
         };
-        LiveResult {
-            finality,
-            result: self.scoring.result(),
-        }
+        LiveResult { finality, result }
     }
 }
 

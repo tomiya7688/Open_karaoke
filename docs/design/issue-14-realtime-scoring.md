@@ -39,7 +39,7 @@
 - `NoteResult { note_id, median_abs_cent, in_tune_ratio, voiced_ratio, gross_error_ratio, onset_error_samples, coverage, stability, unscored_reason }`。
 - `ScoreResult { scoring_version, detector_version, note_chart_version, latency_calibration (Unknown|Estimated|Measured), notes[], aggregate{pitch,timing,coverage,stability 各0..1}, unscored_reason_counts }`。総合点の重みは設定値として`scoring_version`に紐付け、固定しない。
 
-**エラー**: stale epoch・`UnanchoredDomain`・`BeforeSongStart`（`ClockError`）の観測は採点から除外して件数を`unscored_reason_counts`に記録する。「歌わなかった」と扱わない。遅延`Unknown`は練習表示のみ可、確定得点は暫定/利用不可を明示する。
+**エラー**: stale epoch・`UnanchoredDomain`・`BeforeSongStart`（`ClockError`）の観測は採点から除外して件数を`unscored_reason_counts`に記録する。「歌わなかった」と扱わない。遅延`Unknown`は練習表示のみ可、確定得点は暫定/利用不可を明示する。`LiveScorer::finish`は、資格が`WholeSong`、取り込みframeが1件以上、その遅延がすべて`Estimated`か`Measured`の場合だけ`final`とし、それ以外は`provisional`とする。
 
 **スレッド/リアルタイム制約**: detectorとscoringはaudio callbackではなく専用workerで動く（callbackは`AudioIo`の固定容量キューに積むだけ）。worker内も有界遅延・事前確保バッファ。timing補正のDTWは曲終了後の集計のみ、warp量に上限を設ける。
 

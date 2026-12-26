@@ -38,6 +38,16 @@ fn notes() -> NotesDocument {
 
 /// { 責務: [capture位置 `stream_base` がsong 0に対応するCapture anchorの時計を作る] }
 fn clock(stream_base: u64) -> ClockSession {
+    clock_with(
+        stream_base,
+        LatencyCalibration::Estimated {
+            compensation_samples: 0,
+        },
+    )
+}
+
+/// { 責務: [遅延品質`latency`を指定して、`stream_base`がsong 0に対応する時計を作る] }
+fn clock_with(stream_base: u64, latency: LatencyCalibration) -> ClockSession {
     let mut clock = ClockSession::default();
     clock
         .bind(ClockAnchor {
@@ -46,7 +56,7 @@ fn clock(stream_base: u64) -> ClockSession {
             stream_sample: stream_base,
             song_sample: 0,
             drift_ppm: 0,
-            latency: LatencyCalibration::Unknown,
+            latency,
         })
         .unwrap();
     clock
@@ -182,6 +192,29 @@ fn clock_for_whole() -> ClockSession {
 /// { 責務: [時計の現epochで採点器を作る] }
 fn scorer_for(clock: &ClockSession) -> LiveScorer<YinEstimator> {
     scorer(clock.epoch())
+}
+
+/// { 責務: [遅延`Unknown`の通し歌唱と、取り込み0件の結果の採点は暫定になることを確かめる] }
+#[test]
+fn unknown_latency_keeps_whole_song_scoring_provisional() {
+    let (mut reg, instance, snap) = playing(ScoringMode::WholeSong);
+    let clock = clock_with(0, LatencyCalibration::Unknown);
+    let mut scorer = scorer(clock.epoch());
+    assert_eq!(
+        scorer.finish(snap.score_eligibility).finality,
+        Finality::Provisional
+    );
+    let mut sink = RegistryCredit {
+        registry: &mut reg,
+        origin: origin(instance, &snap),
+    };
+    let (_, accepted) = run(&mut scorer, &clock, &mut sink, &sing(clock.epoch(), 0));
+    assert!(accepted > 0);
+    assert_eq!(snap.score_eligibility, ScoreEligibility::WholeSong);
+    assert_eq!(
+        scorer.finish(snap.score_eligibility).finality,
+        Finality::Provisional
+    );
 }
 
 #[test]
