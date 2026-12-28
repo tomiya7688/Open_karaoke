@@ -117,6 +117,8 @@ internal static class Program
             ("cancel an import and drop a late result after disconnect", ImportViewModelTests.CancelAndDetach),
             ("wire the import to connect, disconnect and the song list", ImportViewModelTests.ShellWiring),
             ("map model setup states to labels and installability and fail closed on unknown", () => { ModelSetupStatusTests.Mapping(); return Task.CompletedTask; }),
+            ("build model install paths and bodies and reject invalid manifests", () => { ModelInstallRulesTests.Paths(); ModelInstallRulesTests.Body(); return Task.CompletedTask; }),
+            ("parse model install start and status responses and fail closed", () => { ModelInstallRulesTests.ParseStart(); ModelInstallRulesTests.ParseStatus(); return Task.CompletedTask; }),
         };
         if (args.Length == 2) tests.Add(("live C# to Rust to Python lifecycle", () => NativeTests.RunAsync(args[0], args[1])));
         var passed = 0;
