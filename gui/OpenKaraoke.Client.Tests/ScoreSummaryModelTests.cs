@@ -39,7 +39,12 @@ internal static class ScoreSummaryModelTests
         Check(ScoreSummaryModel.Grade(Note(75.0)) == NoteGrade.Good, "75 must be good.");
         Check(ScoreSummaryModel.Grade(Note(50.0)) == NoteGrade.Fair, "50 must be fair.");
         Check(ScoreSummaryModel.Grade(Note(49.9)) == NoteGrade.Miss, "49.9 must be miss.");
-        Check(ScoreSummaryModel.GradeLabel(NoteGrade.Excellent) == "優秀" && ScoreSummaryModel.GradeLabel(NoteGrade.Miss) == "不足", "Grade labels wrong.");
+        Check(ScoreSummaryModel.GradeLabel(NoteGrade.Excellent) == "優秀", "Excellent label must be fixed.");
+        Check(ScoreSummaryModel.GradeLabel(NoteGrade.Good) == "良い", "Good label must be fixed.");
+        Check(ScoreSummaryModel.GradeLabel(NoteGrade.Fair) == "普通", "Fair label must be fixed.");
+        Check(ScoreSummaryModel.GradeLabel(NoteGrade.Miss) == "不足", "Miss label must be fixed.");
+        Check(ScoreSummaryModel.ExcellentLabel == "優秀" && ScoreSummaryModel.GoodLabel == "良い" && ScoreSummaryModel.FairLabel == "普通" && ScoreSummaryModel.MissLabel == "不足", "Grade label constants must match.");
+        Check(ScoreSummaryModel.UnmeasuredText == "—" && ScoreSummaryModel.PercentSuffix == "%", "Unmeasured text and percent suffix must be fixed.");
 
         // 点数と百分率の表示
         Check(ScoreSummaryModel.FormatTotal(82.5) == "82.5", "Total must show one decimal.");
