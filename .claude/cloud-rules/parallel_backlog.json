@@ -1,17 +1,89 @@
 {
   "説明": "並列作業の未着手単位。実行中が8件未満なら、この順に上から補充する。統合・完了した単位は status を done にする。担当 model は既定 haiku、設計判断がある単位だけ sonnet。",
   "units": [
-    {"id": "b01", "issue": 108, "title": "108.6 選択的な再解析（品質レポートの差分だけ再実行）", "model": "sonnet", "status": "todo"},
-    {"id": "b02", "issue": 41, "title": "Core API の残り（TCP の上限・タイムアウト・クライアント認証の設計と最小実装）", "model": "sonnet", "status": "todo"},
-    {"id": "b03", "issue": 14, "title": "採点の名称ずれ（ScoringEngine と ScoringSession）を設計書と実装で一致させる", "model": "haiku", "status": "todo"},
-    {"id": "b04", "issue": 40, "title": "LiveScorer の結果を provisional で確定させ、遅延の校正ツールを追加する（実機なしで検証できる部分）", "model": "sonnet", "status": "todo"},
-    {"id": "b05", "issue": 42, "title": "評価コーパスの候補の利用条件を一次資料で確認し、表を更新する（JVS-MuSiC の商用利用条件）", "model": "haiku", "status": "todo"},
-    {"id": "b06", "issue": 58, "title": "残りの PR 棚卸し候補の整理（未統合の 7 件を分類し、Issue 化の要否を設計書に書く）", "model": "haiku", "status": "todo"},
-    {"id": "b07", "issue": 228, "title": "行末の延長ポリシーを #222 の方針と照らして設計書に書く（数値は docs/pjs_timing_calibration.md の既存結果を使う）", "model": "sonnet", "status": "todo"},
-    {"id": "b08", "issue": 39, "title": "モデル自動導入の REST 部分（既存のダウンローダーを呼ぶ薄い API と試験）", "model": "sonnet", "status": "todo"},
-    {"id": "b09", "issue": 15, "title": "GUI の Core API クライアントの純粋部分（URL 組み立て・応答の解析）と試験", "model": "haiku", "status": "todo"},
-    {"id": "b10", "issue": 16, "title": "採点結果の表示モデル（ScoreSummaryModel）の表示文字列と試験の追加", "model": "haiku", "status": "todo"},
-    {"id": "b11", "issue": 66, "title": "CI 署名まわりの残り（検証手順の文書化と検査スクリプトの試験）", "model": "haiku", "status": "todo"},
-    {"id": "b12", "issue": 154, "title": "保留中の挙動変更項目（scoring.rs と estimator.rs）の影響範囲を設計書に書く（変更はしない）", "model": "sonnet", "status": "todo"}
+    {
+      "id": "b01",
+      "issue": 108,
+      "title": "108.6 選択的な再解析（品質レポートの差分だけ再実行）",
+      "model": "sonnet",
+      "status": "todo"
+    },
+    {
+      "id": "b02",
+      "issue": 41,
+      "title": "Core API の残り（TCP の上限・タイムアウト・クライアント認証の設計と最小実装）",
+      "model": "sonnet",
+      "status": "todo"
+    },
+    {
+      "id": "b03",
+      "issue": 14,
+      "title": "採点の名称ずれ（ScoringEngine と ScoringSession）を設計書と実装で一致させる",
+      "model": "haiku",
+      "status": "todo"
+    },
+    {
+      "id": "b04",
+      "issue": 40,
+      "title": "LiveScorer の結果を provisional で確定させ、遅延の校正ツールを追加する（実機なしで検証できる部分）",
+      "model": "haiku",
+      "status": "todo"
+    },
+    {
+      "id": "b05",
+      "issue": 42,
+      "title": "評価コーパスの候補の利用条件を一次資料で確認し、表を更新する（JVS-MuSiC の商用利用条件）",
+      "model": "haiku",
+      "status": "todo"
+    },
+    {
+      "id": "b06",
+      "issue": 58,
+      "title": "残りの PR 棚卸し候補の整理（未統合の 7 件を分類し、Issue 化の要否を設計書に書く）",
+      "model": "haiku",
+      "status": "todo"
+    },
+    {
+      "id": "b07",
+      "issue": 228,
+      "title": "行末の延長ポリシーを #222 の方針と照らして設計書に書く（数値は docs/pjs_timing_calibration.md の既存結果を使う）",
+      "model": "sonnet",
+      "status": "todo"
+    },
+    {
+      "id": "b08",
+      "issue": 39,
+      "title": "モデル自動導入の REST 部分（既存のダウンローダーを呼ぶ薄い API と試験）",
+      "model": "haiku",
+      "status": "todo"
+    },
+    {
+      "id": "b09",
+      "issue": 15,
+      "title": "GUI の Core API クライアントの純粋部分（URL 組み立て・応答の解析）と試験",
+      "model": "haiku",
+      "status": "todo"
+    },
+    {
+      "id": "b10",
+      "issue": 16,
+      "title": "採点結果の表示モデル（ScoreSummaryModel）の表示文字列と試験の追加",
+      "model": "haiku",
+      "status": "todo"
+    },
+    {
+      "id": "b11",
+      "issue": 66,
+      "title": "CI 署名まわりの残り（検証手順の文書化と検査スクリプトの試験）",
+      "model": "haiku",
+      "status": "todo"
+    },
+    {
+      "id": "b12",
+      "issue": 154,
+      "title": "保留中の挙動変更項目（scoring.rs と estimator.rs）の影響範囲を設計書に書く（変更はしない）",
+      "model": "haiku",
+      "status": "todo"
+    }
   ]
 }
