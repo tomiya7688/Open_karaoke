@@ -62,7 +62,10 @@ use uuid::Uuid;
 /// Protocol version for the native GUI and test client contract.
 pub const CORE_API_VERSION: u32 = 1;
 pub const CORE_API_VERSION_HEADER: &str = "x-open-karaoke-api-version";
-const MAX_CORE_REQUEST_BYTES: usize = 64 * 1024;
+/// {
+///   責務: `MAX_CORE_REQUEST_BYTES`: Core APIのrequest本文の上限(byte)を定める
+/// }
+pub const MAX_CORE_REQUEST_BYTES: usize = 64 * 1024;
 const MAX_ACTIVE_JOBS: usize = 16;
 const MAX_RETAINED_JOBS: usize = 512;
 const MAX_SSE_CONNECTIONS: usize = 32;

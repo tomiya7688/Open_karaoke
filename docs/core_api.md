@@ -147,6 +147,10 @@ ASR/分離の入力はCore artifact root配下へ置き、`analysis.input_artifa
   （`analysis_protocol: too_many_artifacts:` / `invalid_artifact_ref:` / `artifact_ref_too_long:`）にする。
 - JSON本文は64KiBまで（超過413）。未完了Job16件、保持履歴512件（受付超過429）。
 - Coreが同時に処理するHTTP要求は全ルート合計64件まで（超過429）。応答生成後に枠を返す。
+- TCP接続は同時128本まで。超過した接続はHTTP応答なしで閉じる（clientは接続失敗として扱う）。
+- request headerは30秒以内に受信し終える必要がある。keep-aliveの次の要求待ちも同じ制限で、超過した接続は閉じる。応答中のSSEは対象外。
+- 認証済み要求の本文は10秒以内に全体を受信する（超過408、`Core request body timed out`）。
+- 応答の書込み時間（読まないclient）の制限は未実装。接続数の上限だけで抑える。
 - `/jobs/{id}/events` の同時SSE接続は全Job合計32件まで（超過429）。切断または終端Jobイベント送信後に接続を閉じて枠を返す。
 - 曲登録のコピー・検査上限と4枠のI/O budgetは [SongStore import](song_import.md) に定義する。
 - Jobはqueued→running→completed / failed / cancelled。登録確定開始後のcancel要求は受理しない。
@@ -158,7 +162,11 @@ Job履歴はメモリ内のみ。破棄済み・再起動前Jobは404で、SSE�
 SSEの受信が遅れて更新を取りこぼした場合は接続を閉じる。クライアントは再接続し、最新snapshotから状態を復元する。
 一方、登録済み曲はディスクにあり、新Coreから `/songs` で読める。
 解析成果物、Job履歴、登録済みSongStoreはそれぞれ別の寿命を持つ。
-同じtokenを使うクライアントは同じ信頼セッション。クライアント別ACL、TCP接続総数制限、
+### クライアント認証の範囲
+
+認証は起動ごとのBearer token 1個（上記の既存の仕組み）を最小の設計とする。同じtokenを使うクライアントは同じ信頼セッションで、
+クライアント別のtoken・ACLは追加しない。Coreはloopback専用の単一利用者向けで、tokenを渡す相手は起動元が決めるため。
+権限を分けたい外部クライアントが必要になった時に、起動元が発行する権限限定tokenとして設計する（API版の扱いは認証方式の変更に従う）。
 別OSユーザー間の分離、悪意ある同一権限プロセスからの隔離は後続の#41/#2。
 
 ## Core再起動を跨ぐ再接続契約
@@ -238,7 +246,7 @@ GUIはCoreと同じリリースで配布するため、互換期間は主に外�
 
 ## 実装
 
-`main.rs` / `session.rs` が起動・認証、`lib.rs` がJob、`analysis_service.rs` がworker監視、
+`main.rs` / `session.rs` が起動・認証、`http_server.rs` がTCP接続の上限とheader受信の制限時間、`lib.rs` がJob、`analysis_service.rs` がworker監視、
 `song_api.rs` / `song_library/` が曲登録と一覧・取得。
 低水準 `app()` はin-processテストにも使うが、これを直接listenして認証を省略しない。
 製品は必ず `CoreSession::router` を経由する。

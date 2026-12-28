@@ -1,3 +1,4 @@
+mod http_server;
 mod session;
 
 use std::{
@@ -8,6 +9,7 @@ use std::{
     time::Duration,
 };
 
+use http_server::ServerLimits;
 use open_karaoke_core::{
     AppState, CORE_API_VERSION,
     analysis_service::{AnalysisConfig, AnalysisService},
@@ -122,7 +124,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err(error.into());
     }
     let result = tokio::select! {
-        result = axum::serve(listener, router).into_future() => result,
+        _ = http_server::serve(listener, router, ServerLimits::default()) => Ok(()),
         result = tokio::signal::ctrl_c() => result,
         _ = owner_lifetime => Ok(()),
     };

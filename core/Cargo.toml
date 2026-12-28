@@ -8,6 +8,9 @@ license-file = "../LICENSE"
 [dependencies]
 axum = "0.8"
 chrono = { version = "0.4", features = ["serde"] }
+http-body-util = "0.1"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["service", "tokio"] }
 reqwest = { version = "0.12", default-features = false, features = ["json"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
@@ -28,6 +31,7 @@ virtual-audio = ["dep:cpal"]
 
 [dev-dependencies]
 tempfile = "3"
+tokio = { version = "1", features = ["io-util"] }
 tower = { version = "0.5", features = ["util"] }
 
 [lints.rust]

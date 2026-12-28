@@ -2,29 +2,38 @@
 //! The launcher supplies a fresh 32-byte secret as 64 lowercase hex characters over
 //! inherited stdin. No credential is accepted from a URL, environment or ready file.
 
-use std::{hint::black_box, io::Read, net::IpAddr, sync::Arc};
+use std::{hint::black_box, io::Read, net::IpAddr, sync::Arc, time::Duration};
 
 use axum::{
     Json, Router,
+    body::Body,
     extract::{Request, State},
     http::{HeaderMap, HeaderValue, Method, StatusCode, header, uri::Authority},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::get,
 };
-use open_karaoke_core::{AppState, CORE_API_VERSION, CORE_API_VERSION_HEADER, app};
+use http_body_util::LengthLimitError;
+use open_karaoke_core::{
+    AppState, CORE_API_VERSION, CORE_API_VERSION_HEADER, MAX_CORE_REQUEST_BYTES, app,
+};
 use serde_json::json;
 use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 const MAX_ACTIVE_HANDLERS: usize = 64;
+/// {
+///   責務: `BODY_READ_TIMEOUT`: request本文全体の受信の制限時間を定める
+/// }
+const BODY_READ_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// {
 ///   責務: [`CoreSession`: Coreセッションのtokenと識別子、同時処理枠を所有する]
 ///   フィールド: [
 ///     `token`: セッション秘密(64byte),
 ///     `instance_id`: Core起動ごとの識別子,
-///     `request_budget`: 同時に処理できる要求数の枠
+///     `request_budget`: 同時に処理できる要求数の枠,
+///     `body_timeout`: request本文全体の受信の制限時間
 ///   ]
 ///   補足: [秘密がログへ出ないよう、意図的にDebug/Serializeを実装しない]
 /// }
@@ -33,6 +42,7 @@ pub(crate) struct CoreSession {
     token: Arc<[u8; 64]>,
     instance_id: Uuid,
     request_budget: Arc<Semaphore>,
+    body_timeout: Duration,
 }
 
 impl CoreSession {
@@ -63,6 +73,7 @@ impl CoreSession {
             token: Arc::new(token),
             instance_id: Uuid::new_v4(),
             request_budget: Arc::new(Semaphore::new(MAX_ACTIVE_HANDLERS)),
+            body_timeout: BODY_READ_TIMEOUT,
         })
     }
 
@@ -186,13 +197,39 @@ fn normalize_error_response(response: Response) -> Response {
 }
 
 /// {
+///   責務: `buffer_body`: 遅い送信者がhandlerを占有し続けないよう本文を先に読み切る,
+///   処理: [制限時間内に上限byteまで読み、読み終えた本文でrequestを組み直す],
+///   引数: [request: 認証済みの受信要求, limit: 本文全体の受信の制限時間],
+///   戻り値: 組み直したrequest、または拒否するstatusとメッセージ(408・413・400)
+/// }
+async fn buffer_body(
+    request: Request,
+    limit: Duration,
+) -> Result<Request, (StatusCode, &'static str)> {
+    let (parts, body) = request.into_parts();
+    let read = axum::body::to_bytes(body, MAX_CORE_REQUEST_BYTES);
+    match tokio::time::timeout(limit, read).await {
+        Ok(Ok(bytes)) => Ok(Request::from_parts(parts, Body::from(bytes))),
+        Ok(Err(error))
+            if std::error::Error::source(&error)
+                .is_some_and(<dyn std::error::Error>::is::<LengthLimitError>) =>
+        {
+            Err((StatusCode::PAYLOAD_TOO_LARGE, "Core request body too large"))
+        }
+        Ok(Err(_)) => Err((StatusCode::BAD_REQUEST, "Core request body read failed")),
+        Err(_) => Err((StatusCode::REQUEST_TIMEOUT, "Core request body timed out")),
+    }
+}
+
+/// {
 ///   責務: [`authorize`: 認証・Host・Origin・versionの検証と同時処理枠の確保を行うmiddleware]
 ///   処理: [
 ///     1: `/health` 以外でブラウザ由来・token・Host・versionを検証する,
 ///     2: 同時処理枠を確保できなければ429を返す,
-///     3: 後続handlerを実行し、応答生成後に枠を返す,
-///     4: 非JSONのエラー応答をJSONへ正規化する,
-///     5: 応答へ `Cache-Control: no-store` を付ける
+///     3: 本文を時間と大きさの上限内で読み切る(超過は408・413、受信失敗は400),
+///     4: 後続handlerを実行し、応答生成後に枠を返す,
+///     5: 非JSONのエラー応答をJSONへ正規化する,
+///     6: 応答へ `Cache-Control: no-store` を付ける
 ///   ]
 ///   引数: [`session`: 検証と処理枠を持つセッション, `request`: 受信要求, `next`: 後続handler]
 ///   戻り値: [検証失敗・上限超過・handler結果のいずれかの応答]
@@ -224,6 +261,10 @@ async fn authorize(State(session): State<CoreSession>, request: Request, next: N
     }
     let Ok(permit) = Arc::clone(&session.request_budget).try_acquire_owned() else {
         return rejected(StatusCode::TOO_MANY_REQUESTS, "Too many Core requests");
+    };
+    let request = match buffer_body(request, session.body_timeout).await {
+        Ok(request) => request,
+        Err((status, message)) => return rejected(status, message),
     };
     let response = next.run(request).await;
     drop(permit);
@@ -592,6 +633,36 @@ mod tests {
         let (status, _, body) = send("POST", "/jobs", b"{not json".to_vec()).await;
         assert!(status.is_client_error());
         assert!(body.unwrap()["error"].is_string());
+    }
+
+    /// {
+    ///   責務: `slow_body_times_out_and_returns_budget`: 届かない本文が408になり枠が戻ることを確認する,
+    ///   処理: [制限時間を短くし、終わらない本文を送って状態と空き枠を確認する],
+    ///   引数: [],
+    ///   戻り値: なし
+    /// }
+    #[tokio::test]
+    async fn slow_body_times_out_and_returns_budget() {
+        let mut session = session(TOKEN);
+        session.body_timeout = Duration::from_millis(50);
+        let budget = Arc::clone(&session.request_budget);
+        let response = session
+            .router(AppState::new())
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/jobs")
+                    .header("host", "127.0.0.1:32145")
+                    .header("authorization", format!("Bearer {TOKEN}"))
+                    .body(Body::from_stream(tokio_stream::pending::<
+                        Result<Vec<u8>, std::io::Error>,
+                    >()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::REQUEST_TIMEOUT);
+        assert_eq!(budget.available_permits(), MAX_ACTIVE_HANDLERS);
     }
 
     #[tokio::test]
