@@ -493,3 +493,74 @@ fn pump_credits_through_the_controller_host_and_stops_after_a_stream_error() {
         "中断後は加点を拒否する: {error:?}"
     );
 }
+
+/// { 責務: [無音だけの`len`件のmic sampleを、`base`から始まる位置で作る(空の歌唱フレーム用)] }
+#[allow(clippy::cast_possible_truncation)]
+fn silence(epoch: ClockEpoch, base: u64, len: u64) -> Vec<TimestampedMicrophoneSample> {
+    (0..len)
+        .map(|offset| TimestampedMicrophoneSample {
+            epoch,
+            stream_sample: base + offset,
+            sample: 0.0,
+        })
+        .collect()
+}
+
+/// { 責務: [無音だけの歌唱は有声frameを作らず、採点の本体へ音程を載せないことを確かめる] }
+#[test]
+fn silent_singing_yields_unvoiced_frames_without_pitch() {
+    let (mut reg, instance, snap) = playing(ScoringMode::WholeSong);
+    let clock = clock(0);
+    let mut scorer = scorer(clock.epoch());
+    let mut sink = RegistryCredit {
+        registry: &mut reg,
+        origin: origin(instance, &snap),
+    };
+    let mut frames = 0;
+    for sample in silence(clock.epoch(), 0, 40_000) {
+        if let Some(frame) = scorer.push(&clock, &mut sink, sample).unwrap() {
+            assert_eq!(frame.f0_hz, None, "無音frameに基本周波数を付けない");
+            frames += 1;
+        }
+    }
+    assert!(frames > 0, "無音でもframeは完成する");
+    let result = scorer.finish(snap.score_eligibility);
+    assert!(result.result.notes[0].pitch.is_none_or(|p| p.score < 0.5));
+}
+
+/// { 責務: [取り込み0件(入力なし)の通し歌唱は、遅延が分かっていても暫定のままであることを確かめる] }
+#[test]
+fn zero_accepted_frames_stay_provisional_even_with_known_latency() {
+    let (mut reg, instance, snap) = playing(ScoringMode::WholeSong);
+    let clock = clock(0);
+    let scorer = scorer(clock.epoch());
+    let _sink = RegistryCredit {
+        registry: &mut reg,
+        origin: origin(instance, &snap),
+    };
+    assert!(scorer.latest_frame().is_none());
+    let result = scorer.finish(snap.score_eligibility);
+    assert_eq!(result.result.frames.accepted, 0);
+    assert_eq!(result.finality, Finality::Provisional);
+}
+
+/// { 責務: [読取上限0の回は何も読まず、報告も採点もすべて0件のままであることを確かめる] }
+#[test]
+fn pump_with_zero_read_limit_reads_nothing() {
+    let (mut reg, instance, snap) = playing(ScoringMode::WholeSong);
+    let clock = clock(0);
+    let epoch = clock.epoch();
+    let mic = FakeMic {
+        samples: sing(epoch, 0),
+        next: 0.into(),
+    };
+    let mut sink = RegistryCredit {
+        registry: &mut reg,
+        origin: origin(instance, &snap),
+    };
+    let mut live = scorer(epoch);
+    let report = live.pump(&mic, &clock, &mut sink, 1_000, 0).unwrap();
+    assert_eq!(report, PumpReport::default());
+    assert_eq!(mic.next.get(), 0, "上限0ではmicから読まない");
+    assert!(live.latest_frame().is_none());
+}
