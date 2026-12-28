@@ -62,35 +62,35 @@
       "issue": 15,
       "title": "GUI の Core API クライアントの純粋部分（URL 組み立て・応答の解析）と試験",
       "model": "haiku",
-      "status": "in_progress"
+      "status": "done (#301)"
     },
     {
       "id": "b10",
       "issue": 16,
       "title": "採点結果の表示モデル（ScoreSummaryModel）の表示文字列と試験の追加",
       "model": "haiku",
-      "status": "todo"
+      "status": "done (#297/#301 の表示文字列と試験)"
     },
     {
       "id": "b11",
       "issue": 66,
       "title": "CI 署名まわりの残り（検証手順の文書化と検査スクリプトの試験）",
       "model": "haiku",
-      "status": "todo"
+      "status": "done (Attestation 実装済み。署名は CI 証明書待ち)"
     },
     {
       "id": "b12",
       "issue": 154,
       "title": "保留中の挙動変更項目（scoring.rs と estimator.rs）の影響範囲を設計書に書く（変更はしない）",
       "model": "haiku",
-      "status": "todo"
+      "status": "done (#298 影響範囲の表)"
     },
     {
       "id": "b13",
       "issue": "#14",
       "title": "状態行のパスを実装に合わせる（b03 の指摘）",
       "model": "haiku",
-      "status": "todo",
+      "status": "done (状態行のパスは正しい。変更なし)",
       "files": [
         "docs/design/issue-14-realtime-scoring.md"
       ]
@@ -100,7 +100,7 @@
       "issue": "#107",
       "title": "?after= と Last-Event-ID の優先順位を決めて設計書に書く",
       "model": "sonnet",
-      "status": "todo",
+      "status": "done (Last-Event-ID 優先を #302 で実装)",
       "files": [
         "docs/design/issue-107-karaoke-session.md"
       ]
@@ -110,7 +110,7 @@
       "issue": "#109",
       "title": "受け入れ試験 2 と 6 の不足を補う（#287 の範囲外の残り）",
       "model": "haiku",
-      "status": "todo",
+      "status": "done (受け入れ試験 2 と 6 は #287 にある)",
       "files": [
         "python/tests"
       ]
