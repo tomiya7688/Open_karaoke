@@ -29,6 +29,7 @@
 - **実装はサブエージェント**: ソースコードの作成・変更は1行でも、`implementer`（haiku、基本）、`implementer-sonnet`（複数ファイル・込み入った不具合）、`implementer-opus`（設計をまたぐ難所。指定を許可済み）に、対象ファイル・変更内容・検証コマンドを渡して行う。主担当は調査・設計・依頼文・結果の確認・commit/PR を受け持ち、文書・データは直接編集してよい。汎用エージェントは `model` を指定する（基本 haiku）。`.claude/hooks/delegate_impl.py` が違反を拒否する。シェル等でソースを書いて回り込まない。
 - **学習・重い推論**: 実装と検証はこのクラウド環境で行う。学習や推論の動作は、小規模な入力で必ずここで検証する（GPUが無ければCPUで小さく確認する）。本番規模の学習は、再現できる手順を `docs/` の該当設計書に書き、ユーザーがローカルで実行する。
 - **並列実行**: サブエージェントは1回の呼出しで最大8件（目安）を並列に進める。互いに同じファイルを触らない作業に分ける。
+  - 下限: 実行中の subagent は 8 件を下限として埋め続ける。CI 待ち・レビュー待ちで枠が空いたら、`.claude/cloud-rules/parallel_backlog.json` の未着手（todo）を上から補充する。枠を空にしたまま止まると、Stop フック `parallel_floor_guard` が停止を止めて補充を促す。
   - 独立した未着手の単位が複数あるときは、直接の Bash 作業で順番に進めず、サブエージェントで並列に進める（目安は8件）。上限は `.claude/hooks/parallel_guard.py` が拒否して守る。下限（並列にしているか）は、この項の運用で守る。
 - **作業開始・完了**: skill `start-finish-checklist`（設計書・リンク・整形・テスト・worktree・個人情報の確認）を使う。整形は `.claude/cloud-rules/FORMAT_RULES.md`、検査は `python3 tools/check_docs.py` と `python3 tools/check_links.py`、文脈が約150kを超えたら `.claude/cloud-rules/HANDOFF.md`。
 - **除外（クラウドでは適用しない）**: Eドライブのworktree規則、共通キュー、学習キュー、Codex経由のWeb調査、複数AIレビューの起動手順（これらはローカル環境の仕組み）。
