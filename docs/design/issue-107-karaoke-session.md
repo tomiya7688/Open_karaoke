@@ -97,25 +97,25 @@ seekは `s < duration_samples` のみ（`out_of_range`）。内部イベント: 
 
 ### SSEの再開位置の優先順位
 
-方針は「`Last-Event-ID`を優先し、無い時だけ`?after=`を使う」です。**現在の実装は逆順で、まだこの方針になっていません。**
+方針は「`Last-Event-ID`を優先し、無い時だけ`?after=`を使う」です。`events`はこの順序で実装済みです。
 
 | 指定 | 現在の実装（`events`） | 方針 |
 |---|---|---|
 | `?after=`だけ | `?after=`から再開 | 同じ |
 | `Last-Event-ID`だけ | ヘッダーから再開（数値でなければ400 `invalid_last_event_id`） | 同じ |
-| 両方 | `?after=`から再開し、ヘッダーは読まない（不正値でも400にしない） | ヘッダーから再開（数値でなければ400） |
+| 両方 | ヘッダーから再開（数値でなければ400。`?after=`は読まない） | ヘッダーから再開（数値でなければ400） |
 | どちらも無し | 現在の`snapshot`から | 同じ |
 
 理由は次のとおりです。
 
 - 慣習: SSE（WHATWG HTML）の`EventSource`は、最後に受け取った`id`を再接続時の`Last-Event-ID`ヘッダーで送ります。URLのクエリは初回の開始位置、ヘッダーは最新の受信位置という役割になります。
 - 再接続時の挙動: `EventSource`は同じURLへ再接続するため、初回に付けた`?after=N`が古いまま残ります。`?after=`を優先すると、受信済みの`state`を送り直すか、ログから落ちていれば不要な`gap`になります。ヘッダーを優先すれば最新の位置から続きます。`id`を1件も受けていなければヘッダーは無く、`?after=`が使われます。
-- 既存の実装: サーバーは両方を読めます（`core/src/karaoke_session_api.rs`の`events`）。C# client（`CoreApiClient.OpenSessionEventsAsync`）は`Last-Event-ID`だけを送るため、順序の違いの影響を受けません。テストT7は片方ずつの確認で、両方を指定した場合は固定していません。
+- 既存の実装: サーバーは両方を読めます（`core/src/karaoke_session_api.rs`の`events`）。C# client（`CoreApiClient.OpenSessionEventsAsync`）は`Last-Event-ID`だけを送るため、順序の違いの影響を受けません。テストT7は片方ずつの確認です。両方を指定した場合は`both_resume_positions_prefer_last_event_id`で固定しています。
 
-#### 必要な変更（未実装）
+#### 変更内容（実装済み）
 
-- `events`の判定順を、`Last-Event-ID`、`?after=`の順に入れ替えます。
-- 宣言コメントと、両方を指定した場合（値が異なる場合と、ヘッダーが不正な場合）のテストを追加します。
+- `events`の判定順を、`Last-Event-ID`、`?after=`の順に入れ替えました。
+- 宣言コメントと、両方を指定した場合（値が異なる場合と、ヘッダーが不正な場合）のテストを追加しました。
 
 ### 107.2 受入条件の照合（テスト名 = `core/tests/karaoke_session_api.rs`）
 | # | 条件 | テスト |
