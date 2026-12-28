@@ -231,7 +231,7 @@ mod tests {
 
     use super::*;
 
-    const LARGE_BYTES: usize = 64 * 1024 * 1024;
+    const LARGE_BYTES: usize = 1024 * 1024 * 1024;
     const REQUEST: &[u8] = b"GET / HTTP/1.1\r\nhost: 127.0.0.1\r\n\r\n";
 
     /// {
@@ -245,7 +245,15 @@ mod tests {
         let address = listener.local_addr().unwrap();
         let router = Router::new()
             .route("/", get(|| async { "ok" }))
-            .route("/large", get(|| async { vec![0_u8; LARGE_BYTES] }))
+            .route(
+                "/large",
+                get(|| async {
+                    let chunks = tokio_stream::iter(
+                        (0..1024).map(|_| Ok::<_, io::Error>(vec![0_u8; 1024 * 1024])),
+                    );
+                    Body::from_stream(chunks)
+                }),
+            )
             .route(
                 "/gaps",
                 get(|| async {
