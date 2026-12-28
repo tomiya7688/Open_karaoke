@@ -309,19 +309,19 @@ public sealed class CoreApiClient : ICoreApi, IDisposable
 
     public async Task<CoreIdentity> GetIdentityAsync(CancellationToken cancellationToken = default)
     {
-        var identity = await SendAsync<CoreIdentity>(HttpMethod.Get, "session", null, cancellationToken).ConfigureAwait(false);
-        if (identity.Service != "open-karaoke-core" || identity.ApiVersion != 1 || identity.InstanceId == Guid.Empty)
-            throw new InvalidDataException("Core identity or protocol version mismatch.");
-        return identity;
+        var identity = await SendAsync<CoreIdentity>(HttpMethod.Get, CoreApiRules.IdentityPath, null, cancellationToken).ConfigureAwait(false);
+        return CoreApiRules.ValidIdentity(identity);
     }
 
-    public async Task<ModelPackageItem[]> GetModelPackagesAsync(CancellationToken cancellationToken = default)
-    {
-        var value = await SendAsync<ModelPackageList>(HttpMethod.Get, "model-packages", null, cancellationToken).ConfigureAwait(false);
-        if (value?.Packages is null || value.Packages.Length > 256 || value.Packages.Any(p => string.IsNullOrEmpty(p.Id) || string.IsNullOrEmpty(p.Status)))
-            throw new InvalidDataException("Invalid Core model package list.");
-        return value.Packages;
-    }
+    /// {
+    ///   責務: [GetModelPackagesAsync: モデルパッケージ一覧を取得する]
+    ///   処理: [1: GET model-packagesを送る, 2: 一覧の契約を確認する]
+    ///   引数: [cancellationToken: 中断]
+    ///   戻り値: [パッケージの配列]
+    ///   エラー: [InvalidDataException: 形式不正, CoreApiException: Coreが失敗を返した]
+    /// }
+    public async Task<ModelPackageItem[]> GetModelPackagesAsync(CancellationToken cancellationToken = default) =>
+        CoreApiRules.ValidModelPackages(await SendAsync<ModelPackageList>(HttpMethod.Get, "model-packages", null, cancellationToken).ConfigureAwait(false));
 
     /// {
     ///   責務: [GetModelSelectionAsync: 保存済みのモデル選択を取得する]
@@ -331,7 +331,7 @@ public sealed class CoreApiClient : ICoreApi, IDisposable
     ///   エラー: [InvalidDataException: 形式不正, CoreApiException: Coreが失敗を返した]
     /// }
     public async Task<IReadOnlyDictionary<string, string>> GetModelSelectionAsync(CancellationToken cancellationToken = default) =>
-        ValidSelection(await SendAsync<ModelSelectionResponse>(HttpMethod.Get, "model-selection", null, cancellationToken).ConfigureAwait(false));
+        CoreApiRules.ValidSelection(await SendAsync<ModelSelectionResponse>(HttpMethod.Get, "model-selection", null, cancellationToken).ConfigureAwait(false));
 
     /// {
     ///   責務: [SetModelSelectionAsync: 1 roleのモデル選択を保存・解除する]
@@ -343,10 +343,9 @@ public sealed class CoreApiClient : ICoreApi, IDisposable
     public async Task<IReadOnlyDictionary<string, string>> SetModelSelectionAsync(
         string role, string? modelId, CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(role) || role.Length > 32) throw new ArgumentException("Invalid role.", nameof(role));
-        if (modelId is not null && (modelId.Length is 0 or > 128)) throw new ArgumentException("Invalid model ID.", nameof(modelId));
+        CoreApiRules.ValidModelSelectionRequest(role, modelId);
         var body = new ModelSelectionRequest(role, modelId);
-        return ValidSelection(await SendAsync<ModelSelectionResponse>(HttpMethod.Post, "model-selection", body, cancellationToken).ConfigureAwait(false));
+        return CoreApiRules.ValidSelection(await SendAsync<ModelSelectionResponse>(HttpMethod.Post, "model-selection", body, cancellationToken).ConfigureAwait(false));
     }
 
     /// {
@@ -368,9 +367,7 @@ public sealed class CoreApiClient : ICoreApi, IDisposable
     /// }
     public async Task<MixerSettings> SetMixerAsync(MixerSettings settings, CancellationToken cancellationToken = default)
     {
-        if (!double.IsFinite(settings.MusicGain) || !double.IsFinite(settings.MicGain) || !double.IsFinite(settings.EchoLevel) ||
-            !double.IsFinite(settings.EchoFeedback) || !double.IsFinite(settings.ReverbLevel))
-            throw new ArgumentException("Mixer values must be finite.", nameof(settings));
+        CoreApiRules.RequireFiniteMixer(settings);
         return (await SendAsync<MixerSettings>(HttpMethod.Put, "mixer", settings, cancellationToken).ConfigureAwait(false)).Validate();
     }
 
@@ -385,7 +382,7 @@ public sealed class CoreApiClient : ICoreApi, IDisposable
     {
         try
         {
-            return (await SendAsync<KaraokeSessionSnapshot>(HttpMethod.Get, "karaoke-sessions/current", null, cancellationToken)
+            return (await SendAsync<KaraokeSessionSnapshot>(HttpMethod.Get, CoreApiRules.CurrentSessionPath(), null, cancellationToken)
                 .ConfigureAwait(false)).Validate();
         }
         catch (CoreApiException error) when (error.StatusCode == HttpStatusCode.NotFound)
@@ -408,17 +405,10 @@ public sealed class CoreApiClient : ICoreApi, IDisposable
     public async Task<KaraokeCommandResult> SendKaraokeCommandAsync(
         Guid sessionId, KaraokeCommandRequest request, CancellationToken cancellationToken = default)
     {
-        if (sessionId == Guid.Empty) throw new ArgumentException("Empty session ID.", nameof(sessionId));
-        if (request?.Command is null || request.CoreInstanceId == Guid.Empty || request.CommandId == Guid.Empty ||
-            request.Command.Type is not ("play" or "pause" or "seek" or "stop") ||
-            (request.Command.Type == "seek") != request.Command.SongSample.HasValue)
-            throw new ArgumentException("Invalid karaoke command.", nameof(request));
-        var result = await SendAsync<KaraokeCommandResult>(
-            HttpMethod.Post, $"karaoke-sessions/{sessionId:D}/commands", request, cancellationToken).ConfigureAwait(false);
-        if (result.Disposition is not ("applied" or "no_op" or "replayed") || result.Snapshot is null ||
-            result.Snapshot.Validate().SessionId != sessionId)
-            throw new InvalidDataException("Invalid Core karaoke command result.");
-        return result;
+        var path = CoreApiRules.KaraokeCommandPath(sessionId);
+        CoreApiRules.ValidKaraokeCommand(request);
+        var result = await SendAsync<KaraokeCommandResult>(HttpMethod.Post, path, request, cancellationToken).ConfigureAwait(false);
+        return CoreApiRules.ValidKaraokeCommandResult(result, sessionId);
     }
 
     /// {
@@ -434,48 +424,40 @@ public sealed class CoreApiClient : ICoreApi, IDisposable
     /// }
     public async Task<KaraokeSessionSnapshot> CreateKaraokeSessionAsync(Guid songId, CancellationToken cancellationToken = default)
     {
-        if (songId == Guid.Empty) throw new ArgumentException("Empty song ID.", nameof(songId));
-        var snapshot = (await SendAsync<KaraokeSessionSnapshot>(
-            HttpMethod.Post, "karaoke-sessions", new CreateKaraokeSessionRequest(songId), cancellationToken).ConfigureAwait(false)).Validate();
-        if (snapshot.SongId != songId) throw new InvalidDataException("Core created a session for another song.");
-        return snapshot;
+        CoreApiRules.RequireSongId(songId);
+        var snapshot = await SendAsync<KaraokeSessionSnapshot>(
+            HttpMethod.Post, CoreApiRules.KaraokeSessionsPath, new CreateKaraokeSessionRequest(songId), cancellationToken).ConfigureAwait(false);
+        return CoreApiRules.ValidCreatedSession(snapshot, songId);
     }
 
-    private static Dictionary<string, string> ValidSelection(ModelSelectionResponse value)
-    {
-        if (value?.Selection is null || value.Selection.Count > 16 ||
-            value.Selection.Any(pair => string.IsNullOrEmpty(pair.Key) || string.IsNullOrEmpty(pair.Value)))
-            throw new InvalidDataException("Invalid Core model selection.");
-        return value.Selection;
-    }
-
-    public async Task<JsonElement> GetModelsAsync(CancellationToken cancellationToken = default)
-    {
-        var value = await SendAsync<JsonElement>(HttpMethod.Get, "models", null, cancellationToken).ConfigureAwait(false);
-        if (value.ValueKind != JsonValueKind.Object || !value.TryGetProperty("models", out var models) ||
-            models.ValueKind != JsonValueKind.Array)
-            throw new InvalidDataException("Invalid Core model list.");
-        return value;
-    }
+    /// {
+    ///   責務: [GetModelsAsync: モデル一覧の応答をそのまま取得する]
+    ///   処理: [1: GET modelsを送る, 2: modelsが配列か確認する]
+    ///   引数: [cancellationToken: 中断]
+    ///   戻り値: [応答のJSON]
+    ///   エラー: [InvalidDataException: 形式不正, CoreApiException: Coreが失敗を返した]
+    /// }
+    public async Task<JsonElement> GetModelsAsync(CancellationToken cancellationToken = default) =>
+        CoreApiRules.ValidModels(await SendAsync<JsonElement>(HttpMethod.Get, "models", null, cancellationToken).ConfigureAwait(false));
 
     public async Task<JobSnapshot> CreateJobAsync(CreateJobRequest job, CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(job.Kind)) throw new ArgumentException("Job kind is required.", nameof(job));
-        return Validate(await SendAsync<JobSnapshot>(HttpMethod.Post, "jobs", job, cancellationToken).ConfigureAwait(false));
+        CoreApiRules.RequireJobKind(job);
+        return CoreApiRules.ValidJob(await SendAsync<JobSnapshot>(HttpMethod.Post, "jobs", job, cancellationToken).ConfigureAwait(false));
     }
 
     public async Task<JobSnapshot> GetJobAsync(Guid id, CancellationToken cancellationToken = default)
     {
-        var job = Validate(await SendAsync<JobSnapshot>(HttpMethod.Get, JobPath(id), null, cancellationToken).ConfigureAwait(false));
-        if (job.Id != id) throw new InvalidDataException("Core returned another job.");
-        return job;
+        var path = CoreApiRules.JobPath(id);
+        var job = CoreApiRules.ValidJob(await SendAsync<JobSnapshot>(HttpMethod.Get, path, null, cancellationToken).ConfigureAwait(false));
+        return CoreApiRules.RequireJobId(job, id);
     }
 
     public async Task<JobSnapshot> CancelJobAsync(Guid id, CancellationToken cancellationToken = default)
     {
-        var job = Validate(await SendAsync<JobSnapshot>(HttpMethod.Post, JobPath(id) + "/cancel", null, cancellationToken).ConfigureAwait(false));
-        if (job.Id != id) throw new InvalidDataException("Core returned another job.");
-        return job;
+        var path = CoreApiRules.JobCancelPath(id);
+        var job = CoreApiRules.ValidJob(await SendAsync<JobSnapshot>(HttpMethod.Post, path, null, cancellationToken).ConfigureAwait(false));
+        return CoreApiRules.RequireJobId(job, id);
     }
 
     // Bounded-rate snapshot polling is deliberate for the initial GUI. Core SSE
@@ -504,12 +486,8 @@ public sealed class CoreApiClient : ICoreApi, IDisposable
     /// }
     public async Task<SongPage> ListSongsAsync(Guid? after = null, CancellationToken cancellationToken = default)
     {
-        var path = after is { } start ? $"songs?limit=100&after={start:D}" : "songs?limit=100";
-        var page = await SendAsync<SongPage>(HttpMethod.Get, path, null, cancellationToken).ConfigureAwait(false);
-        if (page.Songs is null || page.Songs.Length > 100 || page.Songs.Any(song => song is null || song.SongId == Guid.Empty) ||
-            (page.NextAfter is { } next && (page.Songs.Length == 0 || page.Songs[^1].SongId != next)))
-            throw new InvalidDataException("Invalid Core song list.");
-        return page;
+        var page = await SendAsync<SongPage>(HttpMethod.Get, CoreApiRules.SongListPath(after), null, cancellationToken).ConfigureAwait(false);
+        return CoreApiRules.ValidSongPage(page);
     }
 
     /// {
@@ -521,12 +499,9 @@ public sealed class CoreApiClient : ICoreApi, IDisposable
     /// }
     public async Task<SongPage> ListSongsBySourceAudioAsync(string sha256, CancellationToken cancellationToken = default)
     {
-        if (sha256 is not { Length: 64 } || !sha256.All(c => c is (>= '0' and <= '9') or (>= 'a' and <= 'f')))
-            throw new ArgumentException("A 64-character lowercase hex SHA-256 is required.", nameof(sha256));
-        var page = await SendAsync<SongPage>(HttpMethod.Get, $"songs?limit=100&source_audio_sha256={sha256}", null, cancellationToken).ConfigureAwait(false);
-        if (page.Songs is null || page.Songs.Length > 100 || page.Songs.Any(song => song is null || song.SongId == Guid.Empty))
-            throw new InvalidDataException("Invalid Core song list.");
-        return page;
+        var path = CoreApiRules.SongsBySourceAudioPath(sha256);
+        var page = await SendAsync<SongPage>(HttpMethod.Get, path, null, cancellationToken).ConfigureAwait(false);
+        return CoreApiRules.ValidSongList(page);
     }
 
     /// {
@@ -541,12 +516,10 @@ public sealed class CoreApiClient : ICoreApi, IDisposable
     /// }
     public async Task<SongBundle> GetSongAsync(Guid id, CancellationToken cancellationToken = default)
     {
-        if (id == Guid.Empty) throw new ArgumentException("Empty song ID.", nameof(id));
-        var bundle = await SendAsync<SongBundle>(HttpMethod.Get, $"songs/{id:D}", null, cancellationToken, SongResponseLimit, SongDeadline)
+        var path = CoreApiRules.SongPath(id);
+        var bundle = await SendAsync<SongBundle>(HttpMethod.Get, path, null, cancellationToken, SongResponseLimit, SongDeadline)
             .ConfigureAwait(false);
-        if (bundle.Song is null || !Guid.TryParse(bundle.Song.SongId, out var returned) || returned != id)
-            throw new InvalidDataException("Core returned another song.");
-        return bundle;
+        return CoreApiRules.ValidSong(bundle, id);
     }
 
     /// {
@@ -558,10 +531,10 @@ public sealed class CoreApiClient : ICoreApi, IDisposable
     /// }
     public async Task<JsonElement?> GetQualityReportAsync(Guid id, CancellationToken cancellationToken = default)
     {
-        if (id == Guid.Empty) throw new ArgumentException("Empty song ID.", nameof(id));
+        var path = CoreApiRules.QualityReportPath(id);
         try
         {
-            return await SendAsync<JsonElement>(HttpMethod.Get, $"songs/{id:D}/quality-report", null, cancellationToken, SongResponseLimit, SongDeadline)
+            return await SendAsync<JsonElement>(HttpMethod.Get, path, null, cancellationToken, SongResponseLimit, SongDeadline)
                 .ConfigureAwait(false);
         }
         catch (CoreApiException error) when (error.StatusCode == HttpStatusCode.NotFound)
@@ -579,12 +552,10 @@ public sealed class CoreApiClient : ICoreApi, IDisposable
     /// }
     public async Task<EditedSongResult> EditSongAsync(Guid id, EditSongRequest request, CancellationToken cancellationToken = default)
     {
-        if (id == Guid.Empty) throw new ArgumentException("Empty song ID.", nameof(id));
-        ArgumentNullException.ThrowIfNull(request);
-        if (request.Ops is null || request.Ops.Length == 0) throw new ArgumentException("No edit ops.", nameof(request));
-        var result = await SendAsync<EditedSongResult>(HttpMethod.Patch, $"songs/{id:D}", request, cancellationToken).ConfigureAwait(false);
-        if (result.SongId != id || result.Pending is null) throw new InvalidDataException("Core returned an invalid edit result.");
-        return result;
+        var path = CoreApiRules.SongPath(id);
+        CoreApiRules.ValidEditRequest(request);
+        var result = await SendAsync<EditedSongResult>(HttpMethod.Patch, path, request, cancellationToken).ConfigureAwait(false);
+        return CoreApiRules.ValidEdit(result, id);
     }
 
     /// {
@@ -660,11 +631,11 @@ public sealed class CoreApiClient : ICoreApi, IDisposable
     /// }
     internal async Task<HttpResponseMessage> OpenSessionEventsAsync(Guid sessionId, ulong? after, CancellationToken cancellationToken)
     {
-        if (sessionId == Guid.Empty) throw new ArgumentException("Empty session ID.", nameof(sessionId));
-        using var request = new HttpRequestMessage(HttpMethod.Get, $"karaoke-sessions/{sessionId:D}/events");
+        var path = CoreApiRules.KaraokeEventsPath(sessionId);
+        using var request = new HttpRequestMessage(HttpMethod.Get, path);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
         if (after is ulong seq)
-            request.Headers.TryAddWithoutValidation("Last-Event-ID", seq.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            request.Headers.TryAddWithoutValidation("Last-Event-ID", CoreApiRules.LastEventIdValue(seq));
         var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
         {
@@ -673,17 +644,6 @@ public sealed class CoreApiClient : ICoreApi, IDisposable
             throw new CoreApiException(status);
         }
         return response;
-    }
-
-    private static string JobPath(Guid id) => id != Guid.Empty ? $"jobs/{id:D}" : throw new ArgumentException("Empty job ID.", nameof(id));
-
-    private static JobSnapshot Validate(JobSnapshot job)
-    {
-        if (job.Id == Guid.Empty || string.IsNullOrEmpty(job.Kind) || job.Stage is null || job.Artifacts is null ||
-            !double.IsFinite(job.Progress) || job.Progress is < 0 or > 1 ||
-            job.Status is not ("queued" or "running" or "completed" or "failed" or "cancelled"))
-            throw new InvalidDataException("Invalid Core job snapshot.");
-        return job;
     }
 
     public void Dispose() => _http.Dispose();

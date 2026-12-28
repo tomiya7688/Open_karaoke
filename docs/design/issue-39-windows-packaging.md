@@ -30,6 +30,13 @@ Rust・.NET SDK・Python・FFmpegを手動導入しなくても、一般ユー�
 **エラー**: モデル欠落/破損/オフラインは「導入が必要」「再取得」の明示エラーでサービス全体は落とさない（#17の不正manifestの扱いと同じ）。更新・アンインストールは利用者データ（曲・設定）を既定で残す。
 **スレッド/リアルタイム**: 導入・ダウンロード・hash検証はバックグラウンドJob。音声再生中は開始を遅延（#43）。
 
+### モデル導入のREST向け関数（39.4の前段）
+
+- 状態: 実装済み（`python/src/open_karaoke_analysis/model_install.py`）。REST経路（`POST`/`GET`のルート）とJob化、GUIは未実装。
+- `start_package_install(context, raw_manifest, adapters, *, policy, transport)`: manifestを検証し`install_package`を1回実行して`{"id", "state"}`を返す。同期関数で、非同期化はREST層がスレッドで行う。
+- `package_install_status(root, package_id, *, checkpoint)`: `installed_state`の結果を`{"id", "state"}`で返す。IDが`/`を含めばinvalid_path。
+- 試験はすべて偽の通信（`transport`注入）で行い、実ネットワークには触れない（`python/tests/test_model_install_fake.py`）。
+
 ## 実装スライス
 | # | 内容 | 依存 | 完了条件・テスト |
 |---|---|---|---|

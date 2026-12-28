@@ -287,18 +287,49 @@ def _merge(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
     return merged
 
 
-def plan_repairs(report: QualityReport, budget: RepairBudget, duration_samples: int) -> RepairPlan:
+def _unchanged_flags(
+    report: QualityReport, previous: QualityReport | None
+) -> frozenset[QualityFlag]:
+    """
+    {
+      責務: [_unchanged_flags: 前回レポートから変化していない指摘を返す]
+      処理: [
+        1: 前回が無い、または評価器・入力・段モデルが違えば空にする(迷う時は再実行側),
+        2: 前回と全項目が一致する指摘を集める
+      ]
+      引数: [report: 今回のレポート, previous: 前回のレポート]
+      戻り値: [変化していない指摘の集合]
+    }
+    """
+    if previous is None or (previous.assessor, previous.inputs, previous.stage_models) != (
+        report.assessor,
+        report.inputs,
+        report.stage_models,
+    ):
+        return frozenset()
+    return frozenset(report.flags) & frozenset(previous.flags)
+
+
+def plan_repairs(
+    report: QualityReport,
+    budget: RepairBudget,
+    duration_samples: int,
+    previous: QualityReport | None = None,
+) -> RepairPlan:
     """
     {
       責務: [plan_repairs: 品質レポートから限定再解析の計画を作る純関数]
       処理: [
-        1: 再解析可能な診断だけを段ごとに区間化し、文脈を足して曲長に切り詰める,
+        1: 前回から変化した再解析可能な診断だけを段ごとに区間化し、文脈を足して曲長に切り詰める,
         2: 同段の重なる区間を併合する,
         3: 予算超過・区間長超過の指摘は理由付きで見送る,
         4: 起点段の下流閉包を無効化対象にする,
         5: 指紋付きの計画を返す
       ]
-      引数: [report: 品質レポート, budget: 予算, duration_samples: 曲長(48 kHz sample数)]
+      引数: [
+        report: 品質レポート, budget: 予算, duration_samples: 曲長(48 kHz sample数),
+        previous: 再解析を試し終えた前回のレポート(省略時は全指摘が対象)
+      ]
       戻り値: [RepairPlan。再解析対象が無ければactionableはFalse]
       エラー: [QualityReportError: 曲長が不正]
       補足: [integrity_violationは再解析で直らないため見送る。精度の改善は主張しない]
@@ -309,12 +340,16 @@ def plan_repairs(report: QualityReport, budget: RepairBudget, duration_samples: 
     fingerprint = report.sha256()
     skipped: list[SkippedRepair] = []
     spans: dict[str, list[tuple[int, int]]] = {}
+    unchanged = _unchanged_flags(report, previous)
     for flag in report.flags:
         if flag.code == INTEGRITY_CODE:
             skipped.append(_skip(flag, "not_repairable"))
             continue
         if flag.code not in REPAIRABLE_CODES:
             skipped.append(_skip(flag, "unknown_code"))
+            continue
+        if flag in unchanged:
+            skipped.append(_skip(flag, "unchanged"))
             continue
         spans.setdefault(REPAIRABLE_CODES[flag.code], []).append(
             (flag.start_sample, flag.end_sample)

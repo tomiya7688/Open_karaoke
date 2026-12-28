@@ -221,10 +221,9 @@ mod tests {
             assert_eq!(offline_inference_thread_limit(cpus).get(), expected);
         }
     }
-
     /// {
     ///   責務: [`thread_limit_is_one_for_one_or_two_cpus_and_zero_is_unrepresentable`: CPU 1と2で上限1になること、CPU 0は型で表せないことを検証する]
-    ///   処理: [1: CPU 1と2を渡すと上限1を確認, 2: `NonZeroUsize::new(0)`がNoneであることでCPU 0が関数へ渡せない型であることを確認]
+    ///   処理: [1: CPU 1と2を渡すと上限1を確認, 2: `NonZeroUsize::new(0)` が `None` であることでCPU 0が関数へ渡せない型であることを確認]
     ///   引数: []
     ///   戻り値: []
     /// }

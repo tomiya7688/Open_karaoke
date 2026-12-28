@@ -1,14 +1,17 @@
 """#108.3 RepairPlannerの契約テスト(合成flagのみ。精度は主張しない)。"""
 
 import json
+from dataclasses import replace
 
 import pytest
 
 from open_karaoke_analysis.quality_report import (
     AlignmentCoverageSignal,
     BoundarySignal,
+    InputRef,
     IntegrityCheck,
     LyricSegmentSignal,
+    ModelRef,
     QualityOptions,
     QualityReportError,
     assess_signals,
@@ -133,6 +136,30 @@ def test_boundary_flag_targets_alignment():
         DURATION,
     )
     assert plan.selected_stages == ("alignment",)
+
+
+def test_only_flags_changed_since_previous_report_are_repaired():
+    old = repeat(10 * RATE, 12 * RATE)
+    previous = report_with(lyrics=(old,))
+    current = report_with(lyrics=(old, repeat(30 * RATE, 32 * RATE)))
+    plan = plan_repairs(current, RepairBudget(), DURATION, previous)
+    assert [(w.start_sample, w.end_sample) for w in plan.windows] == [(30 * RATE, 32 * RATE)]
+    assert [(s.start_sample, s.reason) for s in plan.skipped] == [(10 * RATE, "unchanged")]
+
+
+def test_identical_previous_report_has_nothing_to_repair():
+    report = report_with(lyrics=(repeat(RATE, 2 * RATE),))
+    assert not plan_repairs(report, RepairBudget(), DURATION, report).actionable
+
+
+def test_previous_report_with_other_inputs_or_models_is_ignored():
+    report = report_with(lyrics=(repeat(RATE, 2 * RATE),))
+    for change in (
+        {"inputs": (InputRef("lyrics.json", 1, "0" * 64),)},
+        {"stage_models": (("lyrics", ModelRef("other", "1", None, "0" * 64)),)},
+    ):
+        plan = plan_repairs(report, RepairBudget(), DURATION, replace(report, **change))
+        assert plan == plan_repairs(report, RepairBudget(), DURATION)
 
 
 def test_plan_is_deterministic_and_fingerprinted():
