@@ -10,7 +10,12 @@ import pytest
 
 from open_karaoke_analysis.adapters import AnalysisCancelled, AnalysisContext, MockAdapter
 from open_karaoke_analysis.contracts import ServiceError
-from open_karaoke_analysis.model_install import install_package, installed_state
+from open_karaoke_analysis.model_install import (
+    install_package,
+    installed_state,
+    package_install_status,
+    start_package_install,
+)
 from open_karaoke_analysis.model_packages import discover_packages
 
 ADAPTERS = {"mock-v1": MockAdapter()}
@@ -299,3 +304,86 @@ def test_damaged_and_user_folders_are_reported_and_never_overwritten(tmp_path):
     with pytest.raises(ServiceError):
         install_package(context(tmp_path), manifest(id="mine"), ADAPTERS, transport=transport())
     assert list(user.iterdir()) == []
+
+
+def test_start_install_returns_id_and_state_without_network(tmp_path):
+    """
+    {
+      責務: [開始関数が偽の通信だけで導入し、IDと状態を返すことを確認する],
+      処理: [1: 偽の通信で導入する, 2: 戻り値と導入後の状態を比べる],
+      引数: [tmp_path: 一時的なartifact root],
+      戻り値: [なし]
+    }
+    """
+    calls = []
+    result = start_package_install(
+        context(tmp_path), manifest(), ADAPTERS, transport=transport(calls=calls)
+    )
+    assert result == {"id": "demo", "state": "installed"}
+    assert len(calls) == len(FILES)
+    assert all(url.startswith("https://models.example.test/") for url in calls)
+    assert package_install_status(tmp_path, "demo") == {"id": "demo", "state": "installed"}
+
+
+def test_start_install_failure_propagates_service_error(tmp_path):
+    """
+    {
+      責務: [通信失敗が再試行可能なエラーとして伝わり、公開されないことを確認する],
+      処理: [1: 通信失敗の偽応答を作る, 2: コードと再試行可否を確認する, 3: 公開物なしを確認する],
+      引数: [tmp_path: 一時的なartifact root],
+      戻り値: [なし],
+      エラー: [pytest.raises: model_downloadを期待する]
+    }
+    """
+    failing = {"weights.bin": Response(status=503, failure=OSError("offline"))}
+    with pytest.raises(ServiceError) as error:
+        start_package_install(
+            context(tmp_path),
+            manifest(),
+            ADAPTERS,
+            transport=transport(overrides=failing),
+        )
+    assert error.value.detail.code == "model_download"
+    assert error.value.detail.retryable is True
+    assert_nothing_left(tmp_path)
+
+
+def test_start_install_rejects_bad_manifest_before_any_request(tmp_path):
+    """
+    {
+      責務: [不正なmanifestは通信前に拒否されることを確認する],
+      処理: [1: http宛てのURLを含むmanifestを渡す, 2: 不正エラーと通信0回を確認する],
+      引数: [tmp_path: 一時的なartifact root],
+      戻り値: [なし],
+      エラー: [pytest.raises: invalid_model_manifestを期待する]
+    }
+    """
+    calls = []
+    bad = manifest(files=[entry("weights.bin", url="http://models.example.test/a")])
+    with pytest.raises(ServiceError) as error:
+        start_package_install(context(tmp_path), bad, ADAPTERS, transport=transport(calls=calls))
+    assert error.value.detail.code == "invalid_model_manifest"
+    assert calls == []
+    assert_nothing_left(tmp_path)
+
+
+def test_status_reports_not_installed_then_corrupt_and_rejects_path_ids(tmp_path):
+    """
+    {
+      責務: [状態取得が導入前・破損・不正IDを正しく返すことを確認する],
+      処理: [1: 導入前の状態を確認する, 2: ファイルを壊して破損を確認する, 3: パスIDを拒否する],
+      引数: [tmp_path: 一時的なartifact root],
+      戻り値: [なし],
+      エラー: [pytest.raises: invalid_pathを期待する]
+    }
+    """
+    assert package_install_status(tmp_path, "demo") == {
+        "id": "demo",
+        "state": "not_installed",
+    }
+    start_package_install(context(tmp_path), manifest(), ADAPTERS, transport=transport())
+    (tmp_path / "models" / "demo" / "weights.bin").write_bytes(b"broken")
+    assert package_install_status(tmp_path, "demo")["state"] == "corrupt"
+    with pytest.raises(ServiceError) as error:
+        package_install_status(tmp_path, "a/b")
+    assert error.value.detail.code == "invalid_path"
