@@ -6,35 +6,35 @@
       "issue": 108,
       "title": "108.6 選択的な再解析（品質レポートの差分だけ再実行）",
       "model": "sonnet",
-      "status": "todo"
+      "status": "pr_open #294"
     },
     {
       "id": "b02",
       "issue": 41,
       "title": "Core API の残り（TCP の上限・タイムアウト・クライアント認証の設計と最小実装）",
       "model": "sonnet",
-      "status": "todo"
+      "status": "in_progress"
     },
     {
       "id": "b03",
       "issue": 14,
       "title": "採点の名称ずれ（ScoringEngine と ScoringSession）を設計書と実装で一致させる",
       "model": "haiku",
-      "status": "todo"
+      "status": "commit b527ced (pb03, unpushed)"
     },
     {
       "id": "b04",
       "issue": 40,
       "title": "LiveScorer の結果を provisional で確定させ、遅延の校正ツールを追加する（実機なしで検証できる部分）",
       "model": "haiku",
-      "status": "todo"
+      "status": "pr_open #296"
     },
     {
       "id": "b05",
       "issue": 42,
       "title": "評価コーパスの候補の利用条件を一次資料で確認し、表を更新する（JVS-MuSiC の商用利用条件）",
       "model": "haiku",
-      "status": "todo"
+      "status": "pr_open #293"
     },
     {
       "id": "b06",
@@ -48,21 +48,21 @@
       "issue": 228,
       "title": "行末の延長ポリシーを #222 の方針と照らして設計書に書く（数値は docs/pjs_timing_calibration.md の既存結果を使う）",
       "model": "sonnet",
-      "status": "todo"
+      "status": "pr_open #292"
     },
     {
       "id": "b08",
       "issue": 39,
       "title": "モデル自動導入の REST 部分（既存のダウンローダーを呼ぶ薄い API と試験）",
       "model": "haiku",
-      "status": "todo"
+      "status": "pr_open #295"
     },
     {
       "id": "b09",
       "issue": 15,
       "title": "GUI の Core API クライアントの純粋部分（URL 組み立て・応答の解析）と試験",
       "model": "haiku",
-      "status": "todo"
+      "status": "in_progress"
     },
     {
       "id": "b10",
@@ -84,6 +84,36 @@
       "title": "保留中の挙動変更項目（scoring.rs と estimator.rs）の影響範囲を設計書に書く（変更はしない）",
       "model": "haiku",
       "status": "todo"
+    },
+    {
+      "id": "b13",
+      "issue": "#14",
+      "title": "状態行のパスを実装に合わせる（b03 の指摘）",
+      "model": "haiku",
+      "status": "todo",
+      "files": [
+        "docs/design/issue-14-realtime-scoring.md"
+      ]
+    },
+    {
+      "id": "b14",
+      "issue": "#107",
+      "title": "?after= と Last-Event-ID の優先順位を決めて設計書に書く",
+      "model": "sonnet",
+      "status": "todo",
+      "files": [
+        "docs/design/issue-107-karaoke-session.md"
+      ]
+    },
+    {
+      "id": "b15",
+      "issue": "#109",
+      "title": "受け入れ試験 2 と 6 の不足を補う（#287 の範囲外の残り）",
+      "model": "haiku",
+      "status": "todo",
+      "files": [
+        "python/tests"
+      ]
     }
   ]
 }
