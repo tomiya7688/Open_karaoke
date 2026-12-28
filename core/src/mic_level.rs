@@ -20,7 +20,7 @@ pub struct LevelReading {
 /// {
 ///   責務: [`LevelError`: 音量を計算できない入力を表す]
 ///   フィールド: [
-///     `NonFiniteSample`: NaNまたは無限大のsampleが含まれる。`index`は最初の位置
+///     `NonFiniteSample`: `NaN`または無限大のsampleが含まれる。`index`は最初の位置
 ///   ]
 /// }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -56,7 +56,7 @@ impl std::error::Error for LevelError {}
 ///   引数: [`samples`: 計測するモノラルのマイクsample列。空でもよい]
 ///   戻り値: [成功なら`LevelReading`。空の列はrms・peakとも0]
 ///   副作用: [なし。入力は読み取るだけ]
-///   エラー: [NaNまたは無限大を含むと`NonFiniteSample`(位置つき)]
+///   エラー: [`NaN`または無限大を含むと`NonFiniteSample`(位置つき)]
 /// }
 ///
 /// # Errors
@@ -72,10 +72,16 @@ pub fn measure(samples: &[f32]) -> Result<LevelReading, LevelError> {
         square_sum += f64::from(sample) * f64::from(sample);
         peak = peak.max(sample.abs());
     }
+    // RMSは非負で入力の絶対値の最大を超えないため、f32への変換で値域を超えず、丸めは意図した精度低下のみ。
     let rms = if samples.is_empty() {
         0.0
     } else {
-        (square_sum / samples.len() as f64).sqrt() as f32
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "RMSは入力のf32値域を超えず、丸めは意図した精度低下のみ"
+        )]
+        let value = (square_sum / samples.len() as f64).sqrt() as f32;
+        value
     };
     Ok(LevelReading { rms, peak })
 }
