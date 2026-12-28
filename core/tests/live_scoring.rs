@@ -217,6 +217,44 @@ fn unknown_latency_keeps_whole_song_scoring_provisional() {
     );
 }
 
+/// {
+///   責務: [遅延`Measured`の通し歌唱は、取り込みが1件以上のときだけ確定になることを確かめる]
+///   処理: [1: 取り込み0件の結果を暫定にする, 2: 取り込みを行い確定にする, 3: 格下げ資格の結果は測定済みの遅延でも暫定のままにする]
+///   補足: [既存の判定を変えない。遅延`Unknown`の試験と対になる試験]
+/// }
+#[test]
+fn measured_latency_finalizes_only_with_accepted_whole_song_frames() {
+    let measured = LatencyCalibration::Measured {
+        compensation_samples: 0,
+        uncertainty_samples: 480,
+    };
+    let (mut reg, instance, snap) = playing(ScoringMode::WholeSong);
+    let clock = clock_with(0, measured);
+    let mut scorer = scorer(clock.epoch());
+    assert_eq!(
+        scorer.finish(ScoreEligibility::WholeSong).finality,
+        Finality::Provisional,
+        "a result with no accepted frames must stay provisional"
+    );
+    let mut sink = RegistryCredit {
+        registry: &mut reg,
+        origin: origin(instance, &snap),
+    };
+    let (_, accepted) = run(&mut scorer, &clock, &mut sink, &sing(clock.epoch(), 0));
+    assert!(accepted > 0);
+    assert_eq!(
+        scorer.finish(snap.score_eligibility).finality,
+        Finality::Final
+    );
+    assert_eq!(
+        scorer
+            .finish(ScoreEligibility::Downgraded(DowngradeReason::Seek))
+            .finality,
+        Finality::Provisional,
+        "a downgraded eligibility must stay provisional even with a measured latency"
+    );
+}
+
 #[test]
 fn seeking_back_and_resinging_gives_one_result_per_slot_and_no_double_credit() {
     let (mut reg, instance, snap) = playing(ScoringMode::WholeSong);
