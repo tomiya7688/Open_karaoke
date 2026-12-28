@@ -5,6 +5,9 @@
 
 use std::num::NonZeroUsize;
 
+/// オフライン推論に使わせず、リアルタイム音声用に残す論理CPU数(実測前の暫定値)。
+const REALTIME_RESERVED_CPUS: usize = 1;
+
 /// Windowsの `BELOW_NORMAL_PRIORITY_CLASS`。
 #[cfg(windows)]
 const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
@@ -106,6 +109,19 @@ pub fn parse_max_heavy_jobs(text: &str) -> Result<Option<NonZeroUsize>, String> 
     })
 }
 
+/// {
+///   責務: [`offline_inference_thread_limit`: リアルタイム音声用の枠を除いたオフライン推論のスレッド数上限を返す]
+///   処理: [1: 論理CPU数から音声用の予約数を引く, 2: 予約後に残らない場合も推論が進むよう1を下限にする]
+///   引数: [`logical_cpus`: 論理CPU数]
+///   戻り値: [`NonZeroUsize`: 推論に使うスレッド数の上限]
+///   補足: [純粋関数で、現時点ではworkerへ適用しない]
+/// }
+#[must_use]
+pub fn offline_inference_thread_limit(logical_cpus: NonZeroUsize) -> NonZeroUsize {
+    NonZeroUsize::new(logical_cpus.get().saturating_sub(REALTIME_RESERVED_CPUS))
+        .unwrap_or(NonZeroUsize::MIN)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -183,6 +199,26 @@ mod tests {
         assert_eq!(parse_max_heavy_jobs("4"), Ok(NonZeroUsize::new(4)));
         for bad in ["0", "-1", "", "two", "1.5"] {
             assert!(parse_max_heavy_jobs(bad).is_err(), "{bad}");
+        }
+    }
+
+    /// {
+    ///   責務: [`thread_limit_reserves_realtime_cpu_and_never_reaches_zero`: 音声用の予約と下限1を検証する]
+    ///   処理: [1: 1と2の論理CPUは上限1, 2: それより多い場合は予約分を引く, 3: 最大値でも溢れない]
+    ///   引数: []
+    ///   戻り値: []
+    /// }
+    #[test]
+    fn thread_limit_reserves_realtime_cpu_and_never_reaches_zero() {
+        for (cpus, expected) in [
+            (1, 1),
+            (2, 1),
+            (3, 2),
+            (16, 15),
+            (usize::MAX, usize::MAX - 1),
+        ] {
+            let cpus = NonZeroUsize::new(cpus).expect("nonzero");
+            assert_eq!(offline_inference_thread_limit(cpus).get(), expected);
         }
     }
 }
