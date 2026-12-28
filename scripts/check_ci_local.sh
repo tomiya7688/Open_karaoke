@@ -99,4 +99,7 @@ else skip "GUI検査"; fi
 printf '\n== check_ci_local 要約 (base=%s) ==\n%s' "$BASE" "$SUMMARY"
 rm -f /tmp/ci_local_$$.log /tmp/ci_clippy_$$.log
 if [ "$FAILS" -gt 0 ]; then echo "結果: FAIL ($FAILS)"; exit 1; fi
+# PASSした commit の tree に印を残す。git push 前の push_guard がこの印を確認する。
+STAMP_DIR="$(git rev-parse --git-common-dir)/ci_local_ok"
+mkdir -p "$STAMP_DIR" && git rev-parse "HEAD^{tree}" > "$STAMP_DIR/$(git rev-parse "HEAD^{tree}")"
 echo "結果: PASS (SKIP/NOTE/UNVERIFIEDはPRのUnverifiedへ)"
