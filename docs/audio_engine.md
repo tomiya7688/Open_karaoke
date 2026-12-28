@@ -199,6 +199,10 @@ the scoring signal that `read_microphone*` returns.
   monitoring does not accumulate delay.
 - Paused output is exact silence, as before. Timestamps and counters are unchanged.
 
+### Microphone level measurement
+
+`core/src/mic_level.rs` の `measure` は、借用したマイクのサンプル列から RMS と絶対値ピークを計算する純粋関数である。空の列は 0、NaN・無限大は位置つきで拒否する。デバイス接続・表示・ミキサーへの配線は含まない。テストは `core/tests/mic_level.rs`。実機のマイク入力レベルは **Unverified** である。
+
 ### Tests
 
 `core/tests/mixer.rs` (DSP, including the delay-crossfade step bound and the new read
