@@ -1,6 +1,7 @@
 """モデル導入のRESTルートを偽の通信だけで確認する(ネットワークは使わない)。"""
 
 import time
+from threading import Event
 
 from fastapi.testclient import TestClient
 from test_model_install_fake import FILES, Response, manifest, transport
@@ -113,3 +114,70 @@ def test_routes_require_session_token(tmp_path):
     with TestClient(app) as client:
         assert client.post("/model-installs", content=manifest()).status_code == 401
         assert client.get("/model-installs/demo").status_code == 401
+
+
+class GatedResponse(Response):
+    """
+    {
+      責務: [GatedResponse: 最初の一部だけ返し、解放されるまで残りを止める偽の応答],
+      フィールド: [gate: 解放を知らせるEvent, first: 最初の読み取りかどうか]
+    }
+    """
+
+    def __init__(self, gate, body):
+        """
+        {
+          責務: [__init__: 偽の応答と解放用のEventを保持する],
+          引数: [gate: 解放用のEvent, body: 本文のバイト列],
+          戻り値: [なし]
+        }
+        """
+        super().__init__(body)
+        self.gate = gate
+        self.first = True
+
+    def read(self, size):
+        """
+        {
+          責務: [read: 1回目は1000バイトだけ返し、以後はgateが解放されてから読む],
+          引数: [size: 最大バイト数],
+          戻り値: [バイト列],
+          副作用: [gateが解放されるまで最大10秒待つ]
+        }
+        """
+        if self.first:
+            self.first = False
+            return self.body.read(1000)
+        self.gate.wait(10)
+        return super().read(size)
+
+
+def test_get_reports_downloaded_and_total_bytes_while_installing(tmp_path):
+    """
+    {
+      責務: [導入中のGETが受信済みバイト数と総量を返すことを確認する],
+      処理: [1: 途中で止まる偽の通信でPOSTする, 2: 受信済みが1000になるまでGETする,
+        3: 総量と導入中の状態を確認する, 4: 解放後に導入済みになり進捗が消えることを確認する],
+      引数: [tmp_path: 一時的なartifact root],
+      戻り値: [なし]
+    }
+    """
+    gate = Event()
+    gated = {"weights.bin": GatedResponse(gate, FILES["weights.bin"])}
+    app = create_app(tmp_path, TOKEN, ADAPTERS, install_transport=transport(overrides=gated))
+    total = sum(len(body) for body in FILES.values())
+    with TestClient(app, headers=HEADERS) as client:
+        assert client.post("/model-installs", content=manifest()).status_code == 202
+        deadline = time.monotonic() + 10
+        body = client.get("/model-installs/demo").json()
+        while body.get("downloaded_bytes") != 1000 and time.monotonic() < deadline:
+            time.sleep(0.005)
+            body = client.get("/model-installs/demo").json()
+        assert body == {
+            "id": "demo",
+            "state": "installing",
+            "downloaded_bytes": 1000,
+            "total_bytes": total,
+        }
+        gate.set()
+        assert wait_done(client, "demo") == {"id": "demo", "state": "installed"}

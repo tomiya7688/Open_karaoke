@@ -339,6 +339,8 @@ def create_app(
     install_lock = threading.Lock()
     active_installs: set[str] = set()
     install_outcomes: dict[str, dict[str, str]] = {}
+    # 実行中の導入の受信済みバイト数と総量(スレッドから更新し、GETで読む)。
+    install_progress: dict[str, dict[str, int]] = {}
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -456,12 +458,27 @@ def create_app(
         raw = await request.body()
         manifest = parse_install_manifest(raw, registry.adapters)
         package_id = manifest.id
+        total_bytes = sum(item.size for item in manifest.files)
         with install_lock:
             if package_id in active_installs:
                 raise ServiceError(
                     "model_install_busy", "This package is already being installed", 409
                 )
             active_installs.add(package_id)
+            install_progress[package_id] = {"downloaded_bytes": 0, "total_bytes": total_bytes}
+
+        def record_bytes(received: int, total: int) -> None:
+            """
+            {
+              責務: [record_bytes: 導入中のパッケージの受信済みバイト数を記録する],
+              処理: [1: 受信済みと総量をinstall_progressへ書く],
+              引数: [received: 受信済みバイト数, total: 総量のバイト数],
+              戻り値: [なし],
+              副作用: [install_progressを更新する]
+            }
+            """
+            with install_lock:
+                install_progress[package_id] = {"downloaded_bytes": received, "total_bytes": total}
 
         def run() -> None:
             """
@@ -481,7 +498,11 @@ def create_app(
             try:
                 context = AnalysisContext(root, "models", None, install_stop, lambda _p, _s: None)
                 outcome = start_package_install(
-                    context, raw, registry.adapters, transport=install_transport
+                    context,
+                    raw,
+                    registry.adapters,
+                    transport=install_transport,
+                    on_bytes=record_bytes,
                 )
             except ServiceError as error:
                 outcome = {"id": package_id, "state": "failed", "error": error.detail.code}
@@ -492,6 +513,7 @@ def create_app(
             finally:
                 with install_lock:
                     active_installs.discard(package_id)
+                    install_progress.pop(package_id, None)
                     install_outcomes[package_id] = outcome
 
         threading.Thread(target=run, name=f"model-install-{package_id}", daemon=True).start()
@@ -507,12 +529,16 @@ def create_app(
             3: 無ければ保存状態を読む
           ],
           引数: [package_id: パッケージID],
-          戻り値: [{"id", "state"} (失敗時はerrorも含む)]
+          戻り値: [{"id", "state"} (失敗時はerrorも含む)。導入中はバイト数の2項目も含む],
+          補足: [導入中の項目はdownloaded_bytesとtotal_bytes]
         }
         """
         with install_lock:
             if package_id in active_installs:
-                return {"id": package_id, "state": "installing"}
+                progress = install_progress.get(
+                    package_id, {"downloaded_bytes": 0, "total_bytes": 0}
+                )
+                return {"id": package_id, "state": "installing", **progress}
             outcome = install_outcomes.get(package_id)
         # 失敗・中止の直近結果だけ返す。成功後の状態は実際の保存内容から読む。
         if outcome is not None and outcome["state"] in {"failed", "cancelled"}:

@@ -323,6 +323,7 @@ def install_package(
     *,
     policy: DownloadPolicy | None = None,
     transport=None,
+    on_bytes: Callable[[int, int], None] | None = None,
 ) -> InstallState:
     """
     {
@@ -336,7 +337,8 @@ def install_package(
       引数: [
         context: artifact root・中止確認・進捗通知, raw_manifest: manifestのバイト列,
         adapters: 登録済みAdapterのID別辞書, policy: ダウンロード方針,
-        transport: 通信の差し替え(テスト用)
+        transport: 通信の差し替え(テスト用),
+        on_bytes: パッケージ全体の受信済みバイト数と総量を受け取る進捗通知(省略可)
       ],
       戻り値: [installed],
       副作用: [models/<id>/を作る。既存のフォルダは上書きも削除もしない],
@@ -388,6 +390,8 @@ def install_package(
         }
         """
         context.report((finished + received) / total * 0.99, "downloading_model_package")
+        if on_bytes is not None:
+            on_bytes(finished + received, total)
 
     staging: Path | None = None
     try:
@@ -436,6 +440,7 @@ def start_package_install(
     *,
     policy: DownloadPolicy | None = None,
     transport=None,
+    on_bytes: Callable[[int, int], None] | None = None,
 ) -> dict[str, str]:
     """
     {
@@ -448,7 +453,8 @@ def start_package_install(
       引数: [
         context: artifact root・中止確認・進捗通知, raw_manifest: manifestのバイト列,
         adapters: 登録済みAdapterのID別辞書, policy: ダウンロード方針,
-        transport: 通信の差し替え(テスト用。Noneは実HTTPS)
+        transport: 通信の差し替え(テスト用。Noneは実HTTPS),
+        on_bytes: 受信済みバイト数と総量の進捗通知(省略可。install_packageへ渡す)
       ],
       戻り値: [{"id": パッケージID, "state": InstallState}],
       副作用: [install_packageと同じ。ネットワークに触れるのは実HTTPS指定時だけ],
@@ -457,7 +463,14 @@ def start_package_install(
     }
     """
     manifest = parse_install_manifest(raw_manifest, adapters)
-    state = install_package(context, raw_manifest, adapters, policy=policy, transport=transport)
+    state = install_package(
+        context,
+        raw_manifest,
+        adapters,
+        policy=policy,
+        transport=transport,
+        on_bytes=on_bytes,
+    )
     return {"id": manifest.id, "state": state}
 
 

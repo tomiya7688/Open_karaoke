@@ -387,3 +387,29 @@ def test_status_reports_not_installed_then_corrupt_and_rejects_path_ids(tmp_path
     with pytest.raises(ServiceError) as error:
         package_install_status(tmp_path, "a/b")
     assert error.value.detail.code == "invalid_path"
+
+
+def test_on_bytes_reports_received_and_total_without_network(tmp_path):
+    """
+    {
+      責務: [on_bytesが受信済みバイト数と総量を増えながら通知することを確認する],
+      処理: [1: 偽の通信で導入し通知を記録する, 2: 総量が全ファイルの合計で一定か確認する,
+        3: 受信数が増え続け最後に総量と一致するか確認する],
+      引数: [tmp_path: 一時的なartifact root],
+      戻り値: [なし]
+    }
+    """
+    seen = []
+    result = start_package_install(
+        context(tmp_path),
+        manifest(),
+        ADAPTERS,
+        transport=transport(),
+        on_bytes=lambda received, total: seen.append((received, total)),
+    )
+    total = sum(len(body) for body in FILES.values())
+    assert result == {"id": "demo", "state": "installed"}
+    assert seen and all(item_total == total for _, item_total in seen)
+    received = [item_received for item_received, _ in seen]
+    assert received == sorted(received)
+    assert received[-1] == total
