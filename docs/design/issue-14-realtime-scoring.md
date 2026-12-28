@@ -28,7 +28,7 @@
 ### 責務
 
 - `PitchEstimator`（trait, 実装は `core/src/scoring/estimator.rs`、自前実装は `YinEstimator`）: 時刻付きraw monoフレーム列（`push`）→`CapturePitchFrame`（内部に`PitchObservation`）。差し替え可能。
-- `ScoringEngine`（新設 `core/src/scoring.rs`）: 観測を譜面ノートへ対応づけ、ノート別指標と集計を作る。副作用なし（I/O・時計取得なし）。
+- `ScoringSession`（`core/src/scoring/` 内、実装名に合わせた）: 観測を譜面ノートへ対応づけ、ノート別指標と集計を作る。副作用なし（I/O・時計取得なし）。
 - 時刻写像は既存 [`ClockSession::resolve(ClockDomain::Capture, epoch, stream_sample)`](../../core/src/audio_clock.rs) に委譲し、自前の遅延補正を作らない。
 
 ### データ契約（案、フィールド名は実装PRで確定し本書を更新）
@@ -47,7 +47,7 @@
 
 | # | 内容 | 依存 | 完了条件・テスト |
 |---|---|---|---|
-| 14.1 | `ScoringEngine`の純関数: cent誤差・ノート別指標・集計、`ScoreResult`型とserde | なし | `core/tests/scoring.rs`: ±cent単調、timing単調、無音/無声、gross error（オクターブ）、決定的fixture |
+| 14.1 | `ScoringSession`の純関数: cent誤差・ノート別指標・集計、`ScoreResult`型とserde | なし | `core/tests/scoring.rs`: ±cent単調、timing単調、無音/無声、gross error（オクターブ）、決定的fixture |
 | 14.2 | `PitchEstimator` trait + 自前実装1つ（`YinEstimator`）（依存追加なら[ライセンス確認](../licensing.md)） | 14.1の型 | 合成正弦/ノイズ/無音/オクターブ誤りfixture、フレームごと有界時間、割当なし（事前確保）の確認 |
 | 14.3 | 時刻写像: `PitchObservation`→曲sample、epoch不一致除外、遅延品質の伝播 | 14.1。`ClockSession`は実装済み（`core/src/audio_clock.rs`、物理校正のみ#40で未完。`Unknown`を伝播すれば先行可） | 疑似ドリフト・負補正・シーク/旧epoch混入なしのテスト |
 | 14.4 | 結果保存形式（`ScoreResult`のJSON、保存先と版） | 14.1 | round-trip、版違い読込拒否。保存先は未決事項 |
