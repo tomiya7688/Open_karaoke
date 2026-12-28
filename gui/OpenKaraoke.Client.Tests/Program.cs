@@ -47,6 +47,8 @@ internal static class Program
             ("summarize model packages without breaking connect", ModelPackageTests.Summary),
             ("read and write the model selection through Core", ModelPackageTests.SelectionClient),
             ("choose, refresh and clear model selection in the view model", ModelPackageTests.SelectionViewModel),
+            ("map Core paths, identity, and responses to the contract and reject mismatches", () => CoreApiRulesTests.Paths()),
+            ("reject invalid Core responses and request arguments before sending", () => CoreApiRulesTests.Responses()),
             ("read and write the mixer settings through Core", MixerTests.ClientRoute),
             ("send mixer edits in order and reset on disconnect", MixerTests.ViewModel),
             ("map model plan provenance for display", ModelPlanViewTests.Mapping),
