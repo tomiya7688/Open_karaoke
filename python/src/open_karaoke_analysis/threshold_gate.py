@@ -16,7 +16,8 @@ def _finite_number(value: object) -> bool:
 def _validated_rule(metric: str, rule: object) -> tuple[str, float]:
     """{
     責務: [1指標の閾値規則を検証し、方向と値を返す]
-    処理: [1: 規則が dict で max か min のどちらか1つだけを持つか確認する, 2: 値が有限の実数か確認する]
+    処理: [1: 規則が dict で max か min のどちらか1つだけを持つか確認する,
+          2: 値が有限の実数か確認する]
     引数: [metric: 指標名（エラー表示用）, rule: {"max": x} または {"min": x}]
     戻り値: [(方向 "max" または "min", 閾値)]
     エラー: [ValueError: 規則の形式が不正なとき]
