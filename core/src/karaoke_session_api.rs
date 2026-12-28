@@ -860,7 +860,7 @@ async fn command(
 ///   責務: [`events`: 状態イベントと採点更新の上限付きSSE購読]
 ///   処理: [
 ///     1: 停止中なら503,
-///     2: `after`(query)または`Last-Event-ID`を読む(不正値は400),
+///     2: `Last-Event-ID`を優先して読み(不正値は400)、無い時だけ`after`(query)を使う,
 ///     3: 購読を開始する(同時8本まで、超過は429),
 ///     4: `after`なしは現在のsnapshot、ありは続きのeventまたはgapを送り、以降をliveで流す,
 ///     5: 採点が接続されていれば現在値と変化をevent名`live_score`(`id`なし、最新値へまとめる)で流す
@@ -875,9 +875,9 @@ async fn events(
     headers: HeaderMap,
 ) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, KaraokeApiError> {
     ensure_running(&state)?;
-    let after = match (query.after, headers.get("last-event-id")) {
-        (Some(after), _) => Some(after),
-        (None, Some(value)) => Some(
+    // Last-Event-ID を ?after= より優先する。ヘッダーが無い時だけ ?after= を使う。
+    let after = match (headers.get("last-event-id"), query.after) {
+        (Some(value), _) => Some(
             value
                 .to_str()
                 .ok()
@@ -888,6 +888,7 @@ async fn events(
                     message: "invalid_request: Last-Event-ID must be an event_seq".to_owned(),
                 })?,
         ),
+        (None, Some(after)) => Some(after),
         (None, None) => None,
     };
     let stream = state
