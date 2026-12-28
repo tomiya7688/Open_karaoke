@@ -87,6 +87,7 @@ internal static class Program
             ("break the pitch line at points without a vertical position", () => PitchLineLayoutTests.Unvoiced()),
             ("clamp out-of-range X and break the pitch line at non-finite X", () => PitchLineLayoutTests.HorizontalRange()),
             ("return no pitch lines for empty input", () => PitchLineLayoutTests.Empty()),
+            ("keep the pitch bar view from throwing at zero width and keep line coordinates finite", () => PitchBarViewTests.ZeroWidth()),
             ("map the pitch axis endpoints and geometric middle over log2 scale", () => PitchAxisTests.Anchors()),
             ("treat unvoiced and invalid pitch as null on the pitch axis", () => PitchAxisTests.Invalid()),
             ("clamp out-of-band pitch to the pitch axis ends", () => PitchAxisTests.Clamp()),
