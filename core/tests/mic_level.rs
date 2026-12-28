@@ -76,3 +76,38 @@ fn infinity_is_rejected_with_its_index() {
         Err(LevelError::NonFiniteSample { index: 2 })
     );
 }
+
+#[test]
+fn nan_in_first_position_reports_index_zero() {
+    assert_eq!(
+        measure(&[f32::NAN, 0.5]),
+        Err(LevelError::NonFiniteSample { index: 0 })
+    );
+}
+
+#[test]
+fn only_the_first_non_finite_sample_is_reported() {
+    assert_eq!(
+        measure(&[0.1, f32::NAN, f32::INFINITY]),
+        Err(LevelError::NonFiniteSample { index: 1 })
+    );
+}
+
+#[test]
+fn very_large_finite_values_do_not_overflow() {
+    // The square sum is accumulated in f64, so f32::MAX squared must not become infinity.
+    let reading = measure(&[f32::MAX; 8]).unwrap();
+    assert!(reading.rms.is_finite());
+    assert_eq!(reading.rms, f32::MAX);
+    assert_eq!(reading.peak, f32::MAX);
+}
+
+#[test]
+fn large_negative_value_reads_absolute_peak_without_overflow() {
+    let reading = measure(&[f32::MIN, 0.0]).unwrap();
+    // rms = |MIN| / sqrt(2) over two samples.
+    let expected = f64::from(f32::MAX) / 2.0_f64.sqrt();
+    assert_eq!(reading.peak, f32::MAX);
+    assert!(reading.rms.is_finite());
+    assert!((f64::from(reading.rms) - expected).abs() / f64::from(f32::MAX) < 1e-6);
+}
