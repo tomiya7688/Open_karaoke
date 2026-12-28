@@ -67,6 +67,39 @@ internal static class PitchLineLayoutTests
     }
 
     /// {
+    ///   責務: [HorizontalRange: 範囲外の横位置が端に収まり、非有限の横位置で線が区切られることを確かめる]
+    ///   処理: [
+    ///     1: 負と1超の横位置が0.0と1.0になることを確かめる,
+    ///     2: NaN・正負の無限大の横位置の点が除かれ、線が区切られることを確かめる
+    ///   ]
+    ///   引数: []
+    ///   戻り値: []
+    /// }
+    internal static Task HorizontalRange()
+    {
+        var outside = new List<IReadOnlyList<PitchPoint>>
+        {
+            new[] { new PitchPoint(-double.MaxValue, 200), new PitchPoint(double.MaxValue, 200) },
+        };
+        var clamped = PitchLineLayout.Layout(outside);
+        Check(clamped.Count == 1 && clamped[0].Count == 2, "Out-of-range X should stay in the line.");
+        Check(clamped[0][0].X == 0.0 && clamped[0][1].X == 1.0, "Out-of-range X should clamp to 0..1.");
+
+        var invalid = new List<IReadOnlyList<PitchPoint>>
+        {
+            new[]
+            {
+                new PitchPoint(double.NaN, 200), new PitchPoint(0.2, 200), new PitchPoint(double.PositiveInfinity, 200),
+                new PitchPoint(0.4, 200), new PitchPoint(double.NegativeInfinity, 200),
+            },
+        };
+        var lines = PitchLineLayout.Layout(invalid);
+        Check(lines.Count == 2 && lines[0].Count == 1 && lines[1].Count == 1, "Non-finite X should split the line.");
+        Check(lines[0][0].X == 0.2 && lines[1][0].X == 0.4, "Only points with a finite X should remain.");
+        return Task.CompletedTask;
+    }
+
+    /// {
     ///   責務: [Empty: 空の入力が空の結果になることを確かめる]
     ///   処理: [1: 空の一覧と空の線を変換する]
     ///   引数: []

@@ -76,4 +76,21 @@ internal static class PitchAxisTests
         Check(NearValue(PitchAxis.ToNormalizedY(5000.0), 1.0), "A frequency above HighHz should clamp to 1.0.");
         return Task.CompletedTask;
     }
+
+    /// {
+    ///   責務: [Extremes: 極端に小さい・大きい有限値が端に収まり、負の無限大がnullになることを確かめる]
+    ///   処理: [
+    ///     1: double.Epsilonが0.0、double.MaxValueが1.0になることを確かめる,
+    ///     2: 負の無限大がnullになることを確かめる
+    ///   ]
+    ///   引数: []
+    ///   戻り値: []
+    /// }
+    internal static Task Extremes()
+    {
+        Check(PitchAxis.ToNormalizedY(double.Epsilon) == 0.0, "The smallest positive value should clamp to 0.0.");
+        Check(PitchAxis.ToNormalizedY(double.MaxValue) == 1.0, "The largest finite value should clamp to 1.0.");
+        Check(PitchAxis.ToNormalizedY(double.NegativeInfinity) is null, "Negative infinity should map to null.");
+        return Task.CompletedTask;
+    }
 }
