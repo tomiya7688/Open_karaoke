@@ -54,6 +54,10 @@ larger than 64 KiB. Its private port is not a browser-facing web application.
 - `GET /health`: Core health, independent of Python.
 - `GET /analysis/health`: authenticated child health, or 503 while unavailable/recovering.
 - `GET /models`: registered model descriptors, forwarded by Core.
+- `POST /model-installs`: starts installing a model package from the raw manifest body (202,
+  `{"id", "state": "installing"}`). The download runs in a background thread; one install per
+  id (a second one while running is 409 `model_install_busy`). `GET /model-installs/{id}` returns
+  `installing`, the last `failed`/`cancelled` result, or otherwise the saved state.
 - `GET /model-packages`: user-placed model packages found under `models/<id>/manifest.json`,
   forwarded by Core. Discovery only reads the data file; see [Model Plugins](model_plugins.md).
 - `GET /model-selection`, `POST /model-selection`: the saved per-role model choice (a built-in
@@ -75,7 +79,7 @@ framework-smoke jobs remain available. Core SSE sends an initial snapshot when s
 
 ## Private service contracts
 
-`GET /health`, `GET /models`, `GET /model-packages`, `GET`/`POST /model-selection`, `POST /analysis/{role}`, `GET /jobs/{uuid}`,
+`GET /health`, `GET /models`, `GET /model-packages`, `GET`/`POST /model-selection`, `POST /model-installs`, `GET /model-installs/{id}`, `POST /analysis/{role}`, `GET /jobs/{uuid}`,
 `POST /jobs/{uuid}/cancel`, `POST /shutdown`. All require the private worker launch token.
 
 Roles: `mock`, `stems`, `lyrics`, `alignment`, `pitch`, `events`, `notes`, `song`.

@@ -32,7 +32,7 @@ Rust・.NET SDK・Python・FFmpegを手動導入しなくても、一般ユー�
 
 ### モデル導入のREST向け関数（39.4の前段）
 
-- 状態: 実装済み（`python/src/open_karaoke_analysis/model_install.py`）。REST経路（`POST`/`GET`のルート）とJob化、GUIは未実装。
+- 状態: 関数は実装済み（`python/src/open_karaoke_analysis/model_install.py`）。REST経路は`POST /model-installs`（本文=manifest、202で開始、導入はスレッドで実行、同じIDの同時導入は409）と`GET /model-installs/{id}`（導入中・直近の失敗/中止・保存状態）を`service.py`に追加済み。進捗の公開・Job化・Core経由の転送・GUIは未実装。
 - `start_package_install(context, raw_manifest, adapters, *, policy, transport)`: manifestを検証し`install_package`を1回実行して`{"id", "state"}`を返す。同期関数で、非同期化はREST層がスレッドで行う。
 - `package_install_status(root, package_id, *, checkpoint)`: `installed_state`の結果を`{"id", "state"}`で返す。IDが`/`を含めばinvalid_path。
 - 試験はすべて偽の通信（`transport`注入）で行い、実ネットワークには触れない（`python/tests/test_model_install_fake.py`）。

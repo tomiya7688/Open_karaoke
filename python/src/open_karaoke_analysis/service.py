@@ -6,6 +6,7 @@ import logging
 import os
 import secrets
 import shutil
+import threading
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -30,6 +31,7 @@ from .adapters import (
 from .alignment import AlignmentAdapter
 from .contracts import PROTOCOL_VERSION, AnalysisRequest, ErrorDetail, Job, Role, ServiceError
 from .lyrics import LyricsAdapter
+from .model_install import package_install_status, parse_install_manifest, start_package_install
 from .model_packages import discover_packages
 from .model_selection import SelectionChoice, read_selection, resolve_selection, set_selection
 from .notes import NotesAdapter
@@ -297,8 +299,22 @@ class JobManager:
 
 
 def create_app(
-    root: Path, token: str, adapters: list[ModelAdapter] | None = None, *, capacity: int = 256
+    root: Path,
+    token: str,
+    adapters: list[ModelAdapter] | None = None,
+    *,
+    capacity: int = 256,
+    install_transport=None,
 ) -> FastAPI:
+    """
+    {
+      責務: [create_app: 解析APIのFastAPIアプリを作る],
+      処理: [1: 登録Adapterを決める, 2: 導入の停止信号と結果表を用意する, 3: ルートを登録して返す],
+      引数: [root: artifact root, token: セッショントークン, adapters: 登録Adapter(Noneは既定),
+        capacity: Job上限, install_transport: モデル導入の通信差し替え(テスト用。Noneは実HTTPS)],
+      戻り値: [FastAPI]
+    }
+    """
     if len(token) < 32 or capacity < 1:
         raise ValueError("A 32-character session token and positive capacity are required")
     registry = AdapterRegistry(
@@ -318,6 +334,11 @@ def create_app(
     if adapters is None:
         registry.adapters[SongAdapter.info.id] = SongAdapter(registry)
     instance_id = uuid4()
+    # モデル導入の共通停止信号と、実行中・直近の結果(スレッドから更新する)。
+    install_stop = Event()
+    install_lock = threading.Lock()
+    active_installs: set[str] = set()
+    install_outcomes: dict[str, dict[str, str]] = {}
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -326,6 +347,7 @@ def create_app(
         try:
             yield
         finally:
+            install_stop.set()
             await app.state.jobs.shutdown()
 
     app = FastAPI(
@@ -415,6 +437,87 @@ def create_app(
             set_selection, root, registry.adapters, request.role, request.model_id
         )
         return {"selection": selection}
+
+    @app.post("/model-installs", status_code=202)
+    async def start_model_install(request: Request):
+        """
+        {
+          責務: [start_model_install: manifestを検証して導入をスレッドで開始する],
+          処理: [
+            1: 本文を読んで検証する, 2: 同じIDの実行中を確認して登録する,
+            3: スレッドで導入を始める
+          ],
+          引数: [request: manifest本文を持つ要求],
+          戻り値: [202用の{"id", "state": "installing"}],
+          エラー: [ServiceError: 不正manifest(422相当)・実行中の同じID(409)]
+        }
+        """
+        # 本文はmanifestそのもの(64 KiB以下。session_guardで制限済み)。検証は通信前に行う。
+        raw = await request.body()
+        manifest = parse_install_manifest(raw, registry.adapters)
+        package_id = manifest.id
+        with install_lock:
+            if package_id in active_installs:
+                raise ServiceError(
+                    "model_install_busy", "This package is already being installed", 409
+                )
+            active_installs.add(package_id)
+
+        def run() -> None:
+            """
+            {
+              責務: [run: スレッドで導入を実行し、結果を記録する],
+              処理: [
+                1: start_package_installを呼ぶ, 2: 例外を失敗・中止の結果へ変換する,
+                3: 実行中の印を外して結果を残す
+              ],
+              引数: [なし],
+              戻り値: [なし],
+              副作用: [install_outcomesとactive_installsを更新する]
+            }
+            """
+            # 導入はスレッドで行い、結果だけを記録する(HTTP要求は待たせない)。
+            outcome = {"id": package_id, "state": "failed", "error": "internal_error"}
+            try:
+                context = AnalysisContext(root, "models", None, install_stop, lambda _p, _s: None)
+                outcome = start_package_install(
+                    context, raw, registry.adapters, transport=install_transport
+                )
+            except ServiceError as error:
+                outcome = {"id": package_id, "state": "failed", "error": error.detail.code}
+            except AnalysisCancelled:
+                outcome = {"id": package_id, "state": "cancelled"}
+            except Exception:
+                LOG.exception("Model install failed unexpectedly")
+            finally:
+                with install_lock:
+                    active_installs.discard(package_id)
+                    install_outcomes[package_id] = outcome
+
+        threading.Thread(target=run, name=f"model-install-{package_id}", daemon=True).start()
+        return {"id": package_id, "state": "installing"}
+
+    @app.get("/model-installs/{package_id}")
+    async def get_model_install(package_id: str):
+        """
+        {
+          責務: [get_model_install: モデル導入の状態を返す],
+          処理: [
+            1: 実行中ならinstallingを返す, 2: 直近の失敗・中止があればそれを返す,
+            3: 無ければ保存状態を読む
+          ],
+          引数: [package_id: パッケージID],
+          戻り値: [{"id", "state"} (失敗時はerrorも含む)]
+        }
+        """
+        with install_lock:
+            if package_id in active_installs:
+                return {"id": package_id, "state": "installing"}
+            outcome = install_outcomes.get(package_id)
+        # 失敗・中止の直近結果だけ返す。成功後の状態は実際の保存内容から読む。
+        if outcome is not None and outcome["state"] in {"failed", "cancelled"}:
+            return dict(outcome)
+        return await asyncio.to_thread(package_install_status, root, package_id)
 
     @app.post("/analysis/{role}", response_model=Job, status_code=202)
     async def analyze(role: Role, request: AnalysisRequest):
