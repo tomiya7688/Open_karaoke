@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from .alignment import (
@@ -21,7 +21,11 @@ from .alignment import (
     token_char,
 )
 from .alignment_text import RATE, normalized_chars
+from .contracts import ServiceError
 from .ctc_alignment import align_tokens, frame_samples
+from .quality_report import QualityFlag, QualityReport
+from .repair_executor import RepairResult, WindowMap, execute_plan
+from .repair_planner import RepairPlan, RepairWindow
 
 MAX_WINDOW_SAMPLES = 30 * RATE
 MAX_CHARS = 512
@@ -309,3 +313,88 @@ def repair_overlaps(
             }
         )
     return result, records
+
+
+def run_planned_realignment(
+    report: QualityReport,
+    plan: RepairPlan,
+    lines: Sequence[dict],
+    audio: Any,
+    backend: Any,
+    options: dict,
+    checkpoint: Callable[[], None],
+    realign: Callable[..., RealignOutcome] = realign_adjacent,
+) -> tuple[list[dict], RepairResult]:
+    """
+    {
+      責務: [run_planned_realignment: 再解析計画のalignment区間だけを共同再整列へ渡す],
+      処理: [
+        1: 計画をalignment段の区間だけに絞る(他の段は実行せず元flagを残す),
+        2: execute_planの区間ごとに、核へ重なる行(開始順で挟まれる行を含む)だけをrealignへ渡す,
+        3: 採用した行だけ差し替え、核に収まるflagを解消扱いにする(文脈だけのflagは残す),
+        4: 不採用・対象2行未満は区間をfailedにして元を保ち、同じ区間は再実行しない
+      ],
+      引数: [
+        report: 元レポート, plan: reportから作った計画, lines: 整列行,
+        audio/backend/options/checkpoint: `realign_adjacent`と同じ,
+        realign: 再整列の実行関数(注入。既定はrealign_adjacent)
+      ],
+      戻り値: [(差し替え後の行(元と同じ順), RepairResult)],
+      副作用: [realignが行う音声読取と推論のみ(linesは変更しない)],
+      エラー: [
+        AnalysisCancelled: checkpointが中止を示した場合,
+        QualityReportError: 計画が別のレポート用の場合
+      ]
+    }
+    """
+    current = list(lines)
+    done: dict[RepairWindow, tuple[QualityFlag, ...]] = {}
+
+    def run_window(window: RepairWindow, mapping: WindowMap) -> tuple[QualityFlag, ...]:
+        """
+        {
+          責務: [run_window: 1区間の対象行を再整列し、残るflagを返す],
+          処理: [1: 実行済みなら前回の結果, 2: 対象行と窓外の隣接を求める, 3: 採用行を反映],
+          引数: [window: 再解析区間, mapping: 文脈込みの写像],
+          戻り値: [区間内に残るalignmentのflag],
+          エラー: [ServiceError: 対象が2行未満、または再整列が不採用]
+        }
+        """
+        checkpoint()
+        if window in done:
+            return done[window]
+        order = sorted(range(len(current)), key=lambda i: _interval(current[i]))
+        hits = [
+            n
+            for n, i in enumerate(order)
+            if _interval(current[i])[0] < window.end_sample
+            and _interval(current[i])[1] > window.start_sample
+        ]
+        if len(hits) < 2:
+            raise ServiceError("repair_target_missing", "No adjacent lines in the repair window")
+        first, last = hits[0], hits[-1]
+        members = sorted(order[first : last + 1], key=lambda i: current[i]["asr_start_sample"])
+        outcome = realign(
+            [current[i] for i in members], audio, backend, options, checkpoint,
+            max((_interval(current[i])[1] for i in order[:first]), default=None),
+            _interval(current[order[last + 1]])[0] if last + 1 < len(order) else None,
+        )  # fmt: skip
+        if not outcome.accepted:
+            raise ServiceError("repair_rejected", "Joint realignment was not accepted")
+        for i, line in zip(members, outcome.lines, strict=True):
+            current[i] = line
+        done[window] = tuple(
+            flag
+            for flag in report.flags
+            if flag.stage == window.stage
+            and mapping.song_start <= flag.start_sample
+            and flag.end_sample <= mapping.song_end
+            and not (
+                window.start_sample <= flag.start_sample and flag.end_sample <= window.end_sample
+            )
+        )
+        return done[window]
+
+    targets = replace(plan, windows=tuple(w for w in plan.windows if w.stage == "alignment"))
+    result = execute_plan(report, targets, run_window)
+    return current, result

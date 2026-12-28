@@ -1,6 +1,6 @@
 # #108 版付き解析品質レポート 設計
 
-> 状態: 108.1 実装（Python純関数とデータ型）、108.2 実装（`song.py`が完了時に`quality_report.json`をworker artifactとして公開。Core/GUI/bundle未接続）。108.3 実装（`repair_planner.py`の純関数`plan_repairs`で再解析計画を決める。実行・Job接続は未実装）。108.4 実装（`repair_executor.py`の`execute_plan`/`finalize_report`。実Adapter・Job接続は未実装）。108.5 のうちCore転送のみ実装（`GET /songs/{id}/quality-report`）。GUI表示は108.5で実装（合成JSONでの契約テストのみ、repair表示は未実装）。108.6は未実装。精度・実歌唱での有効性は主張しない（合成flagでの契約テストのみ）。
+> 状態: 108.1 実装（Python純関数とデータ型）、108.2 実装（`song.py`が完了時に`quality_report.json`をworker artifactとして公開。Core/GUI/bundle未接続）。108.3 実装（`repair_planner.py`の純関数`plan_repairs`で再解析計画を決める。実行・Job接続は未実装）。108.4 実装（`repair_executor.py`の`execute_plan`/`finalize_report`。実Adapter・Job接続は未実装）。108.5 のうちCore転送のみ実装（`GET /songs/{id}/quality-report`）。GUI表示は108.5で実装（合成JSONでの契約テストのみ、repair表示は未実装）。108.6aは差分計画と共同再整列への配線まで実装（Job接続は未実装）。108.6の校正は未実装。精度・実歌唱での有効性は主張しない（合成flagでの契約テストのみ）。
 > 上位設計は [quality_and_ux_design.md](../quality_and_ux_design.md)（PR #139 で統合済み）。衝突時は同書へ追随する。
 
 ## 目的
@@ -72,7 +72,9 @@
 - 指摘の全項目（コード・段・範囲・校正状態・値）が前回にもあれば区間を作らず、`skipped`に理由`unchanged`で残します。
 - 評価器（閾値を含む）・入力artifact・段モデルのどれかが前回と違う場合は、差分を取らず全指摘を対象にします。古い結果を使い回さないためです。
 - 変わった指摘の区間の文脈に、変わっていない同じ段の指摘が入る場合は、`execute_plan`がその指摘も再評価します。
-- 未確認: 実Adapter・Job接続はありません（合成flagでの契約テストのみ）。
+- 実行の配線: `alignment_repair.run_planned_realignment`が、計画のalignment区間に重なる行だけを再整列（`realign_adjacent`）へ渡します。接続先は、実在する再解析の実行口がこれだけで、整列段の`repair_overlaps`と同じ呼び方になるため選びました。
+- 不採用や対象が2行未満の区間は元の行と指摘を保ちます。文脈だけに入る指摘と、alignment以外の段の区間は変えません。
+- 未確認: `song.py`・Jobからの呼び出しは未接続です。テストは偽の実行関数と合成flagだけで、実音声・実モデルでは未検証です。
 
 ## 識別子の取り決め
 - `parent_report_sha256` と `RepairPlan.input_fingerprint` は親レポートの `report_sha256`（`QualityReport.sha256()`）と一致させる。`execute_plan` は別レポート用の計画を拒否する。
