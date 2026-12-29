@@ -9,5 +9,8 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../OpenKaraoke.Client/OpenKaraoke.Client.csproj" />
+    <ProjectReference Include="../OpenKaraoke.Gui/OpenKaraoke.Gui.csproj" />
+    <!-- Test-only headless platform; never added to the production GUI. -->
+    <PackageReference Include="Avalonia.Headless" Version="11.3.4" />
   </ItemGroup>
 </Project>
