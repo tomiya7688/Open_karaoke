@@ -68,6 +68,27 @@ public static class ScoreSummaryModel
     public const double FairMin = 50.0;
 
     /// {
+    ///   責務: [ExcellentLabel/GoodLabel/FairLabel/MissLabel: 判定段階の表示文言]
+    ///   補足: [GradeLabel が返す固定文言。表示を変える時は試験の固定値も同時に直す]
+    /// }
+    public const string ExcellentLabel = "優秀";
+    public const string GoodLabel = "良い";
+    public const string FairLabel = "普通";
+    public const string MissLabel = "不足";
+
+    /// {
+    ///   責務: [UnmeasuredText: 測定できない値の表示文言]
+    ///   補足: [FormatRatio が null の時に返す。全角のダッシュ]
+    /// }
+    public const string UnmeasuredText = "—";
+
+    /// {
+    ///   責務: [PercentSuffix: 百分率の表示の単位]
+    ///   補足: [FormatRatio が整数の後ろに付ける]
+    /// }
+    public const string PercentSuffix = "%";
+
+    /// {
     ///   責務: [Grade: ノート1つの合成点から判定段階を決める]
     ///   処理: [1: 合成点と被覆率の範囲を検査, 2: 閾値の高い順に段階を決める]
     ///   引数: [note: 判定するノートの採点結果]
@@ -91,10 +112,10 @@ public static class ScoreSummaryModel
     /// }
     public static string GradeLabel(NoteGrade grade) => grade switch
     {
-        NoteGrade.Excellent => "優秀",
-        NoteGrade.Good => "良い",
-        NoteGrade.Fair => "普通",
-        _ => "不足",
+        NoteGrade.Excellent => ExcellentLabel,
+        NoteGrade.Good => GoodLabel,
+        NoteGrade.Fair => FairLabel,
+        _ => MissLabel,
     };
 
     /// {
@@ -119,10 +140,10 @@ public static class ScoreSummaryModel
     /// }
     public static string FormatRatio(double? ratio)
     {
-        if (ratio is null) return "—";
+        if (ratio is null) return UnmeasuredText;
         ValidateRange(ratio.Value, 0.0, 1.0, "ratio");
         var percent = Math.Round(ratio.Value * 100.0, MidpointRounding.AwayFromZero);
-        return percent.ToString("F0", CultureInfo.InvariantCulture) + "%";
+        return percent.ToString("F0", CultureInfo.InvariantCulture) + PercentSuffix;
     }
 
     /// {
