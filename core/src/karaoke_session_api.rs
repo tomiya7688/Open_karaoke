@@ -371,7 +371,7 @@ impl KaraokeSessionHost {
 
     /// {
     ///   責務: [`subscribe`: 取りこぼしなく(購読開始と過去分の取得を同じlockで行い)購読を始める(内部)]
-    ///   処理: [1: SSE予算を確保する(無ければ`None`), 2: lock中に状態と採点の購読を開始する, 3: `after`が有れば過去分またはgapを、無ければ現在のsnapshotを作る]
+    ///   処理: [1: SSE予算を確保する(無ければ`None`), 2: lock中に状態と採点の購読を開始する, 3: `after`が有れば過去分またはgapを、無ければ現在のsnapshotを作る。最新のevent_seqより先の`after`もgapにして再同期させる]
     ///   引数: [session_id, after: 受信済みの最後のevent_seq]
     ///   戻り値: [`Result<Option<KaraokeEventStream>, KaraokeError>`: 予算超過ならNone]
     /// }
@@ -395,6 +395,20 @@ impl KaraokeSessionHost {
                 event_seq: last_seq,
                 snapshot: snapshot.clone(),
             }),
+            // 未発行のseqを受信済みと言う相手は状態がずれているので、現在状態を送り直す。
+            Some(after) if after > last_seq => {
+                let oldest_event_seq = match session.events_after(0) {
+                    EventsAfter::Events(events) => {
+                        events.first().map_or(last_seq, |event| event.event_seq)
+                    }
+                    EventsAfter::Gap { oldest_event_seq } => oldest_event_seq,
+                };
+                backlog.push_back(StreamItem::Gap {
+                    oldest_event_seq,
+                    event_seq: last_seq,
+                    snapshot: snapshot.clone(),
+                });
+            }
             Some(after) => match session.events_after(after) {
                 EventsAfter::Events(events) => {
                     for event in events {
