@@ -27,7 +27,7 @@
 
 ### 責務
 
-- `RealtimePitchDetector`（trait, 新設 `core/src/pitch_tracker.rs`）: 時刻付きraw monoフレーム列→`PitchObservation`。差し替え可能。
+- `PitchEstimator`（trait, 実装は `core/src/scoring/estimator.rs`、自前実装は `YinEstimator`）: 時刻付きraw monoフレーム列（`push`）→`CapturePitchFrame`（内部に`PitchObservation`）。差し替え可能。
 - `ScoringEngine`（新設 `core/src/scoring.rs`）: 観測を譜面ノートへ対応づけ、ノート別指標と集計を作る。副作用なし（I/O・時計取得なし）。
 - 時刻写像は既存 [`ClockSession::resolve(ClockDomain::Capture, epoch, stream_sample)`](../../core/src/audio_clock.rs) に委譲し、自前の遅延補正を作らない。
 
@@ -39,7 +39,7 @@
 - `NoteResult { note_id, median_abs_cent, in_tune_ratio, voiced_ratio, gross_error_ratio, onset_error_samples, coverage, stability, unscored_reason }`。
 - `ScoreResult { scoring_version, detector_version, note_chart_version, latency_calibration (Unknown|Estimated|Measured), notes[], aggregate{pitch,timing,coverage,stability 各0..1}, unscored_reason_counts }`。総合点の重みは設定値として`scoring_version`に紐付け、固定しない。
 
-**エラー**: stale epoch・`UnanchoredDomain`・`BeforeSongStart`（`ClockError`）の観測は採点から除外して件数を`unscored_reason_counts`に記録する。「歌わなかった」と扱わない。遅延`Unknown`は練習表示のみ可、確定得点は暫定/利用不可を明示する。
+**エラー**: stale epoch・`UnanchoredDomain`・`BeforeSongStart`（`ClockError`）の観測は採点から除外して件数を`unscored_reason_counts`に記録する。「歌わなかった」と扱わない。遅延`Unknown`は練習表示のみ可、確定得点は暫定/利用不可を明示する。`LiveScorer::finish`は、資格が`WholeSong`、取り込みframeが1件以上、その遅延がすべて`Estimated`か`Measured`の場合だけ`final`とし、それ以外は`provisional`とする。
 
 **スレッド/リアルタイム制約**: detectorとscoringはaudio callbackではなく専用workerで動く（callbackは`AudioIo`の固定容量キューに積むだけ）。worker内も有界遅延・事前確保バッファ。timing補正のDTWは曲終了後の集計のみ、warp量に上限を設ける。
 
@@ -48,14 +48,14 @@
 | # | 内容 | 依存 | 完了条件・テスト |
 |---|---|---|---|
 | 14.1 | `ScoringEngine`の純関数: cent誤差・ノート別指標・集計、`ScoreResult`型とserde | なし | `core/tests/scoring.rs`: ±cent単調、timing単調、無音/無声、gross error（オクターブ）、決定的fixture |
-| 14.2 | `RealtimePitchDetector` trait + 自前実装1つ（依存追加なら[ライセンス確認](../licensing.md)） | 14.1の型 | 合成正弦/ノイズ/無音/オクターブ誤りfixture、フレームごと有界時間、割当なし（事前確保）の確認 |
+| 14.2 | `PitchEstimator` trait + 自前実装1つ（`YinEstimator`）（依存追加なら[ライセンス確認](../licensing.md)） | 14.1の型 | 合成正弦/ノイズ/無音/オクターブ誤りfixture、フレームごと有界時間、割当なし（事前確保）の確認 |
 | 14.3 | 時刻写像: `PitchObservation`→曲sample、epoch不一致除外、遅延品質の伝播 | 14.1。`ClockSession`は実装済み（`core/src/audio_clock.rs`、物理校正のみ#40で未完。`Unknown`を伝播すれば先行可） | 疑似ドリフト・負補正・シーク/旧epoch混入なしのテスト |
 | 14.4 | 結果保存形式（`ScoreResult`のJSON、保存先と版） | 14.1 | round-trip、版違い読込拒否。保存先は未決事項 |
 | 14.5 | #107のworker組成へ接続（練習=暫定/全曲=確定の区別、シーク後の重複加点禁止） | 14.1-14.3, #107 | **#107側のスライスの受入項目として扱う**（#14のIssueは14.4までで閉じられる）。テストは#107側`karaoke_session` |
 
 ## 触るファイル
 
-新設: `core/src/pitch_tracker.rs`、`core/src/scoring.rs`、`core/tests/scoring.rs`、（`core/src/lib.rs`の`mod`宣言のみ）。
+新設: `core/src/scoring.rs`、推定器: `core/src/scoring/estimator.rs`（実装済み）、`core/tests/scoring.rs`、（`core/src/lib.rs`の`mod`宣言のみ）。
 読むだけ: `core/src/audio_engine.rs`（`read_microphone_timestamped`）、`core/src/audio_clock.rs`、`core/src/song_data.rs`（`Note`）。
 `core/src/lib.rs`と`ShellViewModel`は他セッションと競合しやすい: マージ前に`origin/main`へrebase。
 
@@ -80,3 +80,13 @@
 - 譜面の終端（最後のノートの終わり＋タイミング窓）は半開区間で、終端ちょうどのフレームは `OutsideTimeline` として数える
 - 閾値の組（`*_full_credit_*` と `*_zero_credit_*`）は `validate` が「full < zero」を強制するため、`linear_credit` でゼロ除算は起きない
 - YIN 推定器（#154）は設定を次の2点で拒否する。(1) `hop_samples` が `integration_samples` を超えると拒否する。hop が窓より長いと buffer が全消去され、frame の間隔が hop と食い違うため。(2) 1秒あたりの積和回数 `(48000 / hop) * integration * tau_max` が 1e9 を超えると拒否する。既定値（hop 480、integration 1024、最低 65 Hz）は約 7.6e7 で、上限はその10倍強。10 Hz の最低音と hop 480 の組のような過負荷だけを止める。上限値は実機の計測で見直す（未検証）
+
+## 保留項目の影響（#154）
+
+#154 で保留にした項目と、その挙動への影響を次の表に記す。この節は文書のみで、挙動は変えない。保留項目は、#154 の設計文と未決事項・現状表の「未検証」「未決」の記述から抽出した。
+
+| 保留項目 | 挙動が変わるか | 変わる場合の影響範囲 |
+|---|---|---|
+| 計算量上限 1e9（`(48000 / hop) * integration * tau_max`）の値の見直し（実機計測待ち） | 変わる。上限値を動かすと拒否される設定の境界が動く。既定値（約 7.6e7）は受理のままである | YIN 設定の `validate` の拒否判定、10 Hz の最低音と hop 480 のような高負荷の組の受理可否、#154 の回帰テストの境界値 |
+| 実歌唱・実機での YIN F0 精度と遅延の検証（[現在の実装状況](../current_status.md)で「未検証」） | 変わらない。検証のみで、結果によって推定器の既定値を変える場合に限り変わる | 採点の精度の表示、[採点](../scoring.md)の記述、[現在の実装状況](../current_status.md)の未検証範囲 |
+| F0 アルゴリズムの確定（本節「未決事項」の YIN/pYIN/MPM 等） | 変わる。別のアルゴリズムへ替えると、推定器と拒否条件（hop と積和回数の上限）が当てはまらなくなる | `core/src/scoring/estimator.rs`、YIN の設定項目（hop、integration、tau_max）、採点の pitch 指標、[採点](../scoring.md)の設計 |

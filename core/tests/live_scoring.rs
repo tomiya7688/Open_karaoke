@@ -38,6 +38,16 @@ fn notes() -> NotesDocument {
 
 /// { 責務: [capture位置 `stream_base` がsong 0に対応するCapture anchorの時計を作る] }
 fn clock(stream_base: u64) -> ClockSession {
+    clock_with(
+        stream_base,
+        LatencyCalibration::Estimated {
+            compensation_samples: 0,
+        },
+    )
+}
+
+/// { 責務: [遅延品質`latency`を指定して、`stream_base`がsong 0に対応する時計を作る] }
+fn clock_with(stream_base: u64, latency: LatencyCalibration) -> ClockSession {
     let mut clock = ClockSession::default();
     clock
         .bind(ClockAnchor {
@@ -46,7 +56,7 @@ fn clock(stream_base: u64) -> ClockSession {
             stream_sample: stream_base,
             song_sample: 0,
             drift_ppm: 0,
-            latency: LatencyCalibration::Unknown,
+            latency,
         })
         .unwrap();
     clock
@@ -182,6 +192,67 @@ fn clock_for_whole() -> ClockSession {
 /// { 責務: [時計の現epochで採点器を作る] }
 fn scorer_for(clock: &ClockSession) -> LiveScorer<YinEstimator> {
     scorer(clock.epoch())
+}
+
+/// { 責務: [遅延`Unknown`の通し歌唱と、取り込み0件の結果の採点は暫定になることを確かめる] }
+#[test]
+fn unknown_latency_keeps_whole_song_scoring_provisional() {
+    let (mut reg, instance, snap) = playing(ScoringMode::WholeSong);
+    let clock = clock_with(0, LatencyCalibration::Unknown);
+    let mut scorer = scorer(clock.epoch());
+    assert_eq!(
+        scorer.finish(snap.score_eligibility).finality,
+        Finality::Provisional
+    );
+    let mut sink = RegistryCredit {
+        registry: &mut reg,
+        origin: origin(instance, &snap),
+    };
+    let (_, accepted) = run(&mut scorer, &clock, &mut sink, &sing(clock.epoch(), 0));
+    assert!(accepted > 0);
+    assert_eq!(snap.score_eligibility, ScoreEligibility::WholeSong);
+    assert_eq!(
+        scorer.finish(snap.score_eligibility).finality,
+        Finality::Provisional
+    );
+}
+
+/// {
+///   責務: [遅延`Measured`の通し歌唱は、取り込みが1件以上のときだけ確定になることを確かめる]
+///   処理: [1: 取り込み0件の結果を暫定にする, 2: 取り込みを行い確定にする, 3: 格下げ資格の結果は測定済みの遅延でも暫定のままにする]
+///   補足: [既存の判定を変えない。遅延`Unknown`の試験と対になる試験]
+/// }
+#[test]
+fn measured_latency_finalizes_only_with_accepted_whole_song_frames() {
+    let measured = LatencyCalibration::Measured {
+        compensation_samples: 0,
+        uncertainty_samples: 480,
+    };
+    let (mut reg, instance, snap) = playing(ScoringMode::WholeSong);
+    let clock = clock_with(0, measured);
+    let mut scorer = scorer(clock.epoch());
+    assert_eq!(
+        scorer.finish(ScoreEligibility::WholeSong).finality,
+        Finality::Provisional,
+        "a result with no accepted frames must stay provisional"
+    );
+    let mut sink = RegistryCredit {
+        registry: &mut reg,
+        origin: origin(instance, &snap),
+    };
+    let (_, accepted) = run(&mut scorer, &clock, &mut sink, &sing(clock.epoch(), 0));
+    assert!(accepted > 0);
+    assert_eq!(
+        scorer.finish(snap.score_eligibility).finality,
+        Finality::Final
+    );
+    assert_eq!(
+        scorer
+            .finish(ScoreEligibility::Downgraded(DowngradeReason::Seek))
+            .finality,
+        Finality::Provisional,
+        "a downgraded eligibility must stay provisional even with a measured latency"
+    );
 }
 
 #[test]
@@ -421,4 +492,75 @@ fn pump_credits_through_the_controller_host_and_stops_after_a_stream_error() {
         matches!(error, LiveScoringError::Credit(_)),
         "中断後は加点を拒否する: {error:?}"
     );
+}
+
+/// { 責務: [無音だけの`len`件のmic sampleを、`base`から始まる位置で作る(空の歌唱フレーム用)] }
+#[allow(clippy::cast_possible_truncation)]
+fn silence(epoch: ClockEpoch, base: u64, len: u64) -> Vec<TimestampedMicrophoneSample> {
+    (0..len)
+        .map(|offset| TimestampedMicrophoneSample {
+            epoch,
+            stream_sample: base + offset,
+            sample: 0.0,
+        })
+        .collect()
+}
+
+/// { 責務: [無音だけの歌唱は有声frameを作らず、採点の本体へ音程を載せないことを確かめる] }
+#[test]
+fn silent_singing_yields_unvoiced_frames_without_pitch() {
+    let (mut reg, instance, snap) = playing(ScoringMode::WholeSong);
+    let clock = clock(0);
+    let mut scorer = scorer(clock.epoch());
+    let mut sink = RegistryCredit {
+        registry: &mut reg,
+        origin: origin(instance, &snap),
+    };
+    let mut frames = 0;
+    for sample in silence(clock.epoch(), 0, 40_000) {
+        if let Some(frame) = scorer.push(&clock, &mut sink, sample).unwrap() {
+            assert_eq!(frame.f0_hz, None, "無音frameに基本周波数を付けない");
+            frames += 1;
+        }
+    }
+    assert!(frames > 0, "無音でもframeは完成する");
+    let result = scorer.finish(snap.score_eligibility);
+    assert!(result.result.notes[0].pitch.is_none_or(|p| p.score < 0.5));
+}
+
+/// { 責務: [取り込み0件(入力なし)の通し歌唱は、遅延が分かっていても暫定のままであることを確かめる] }
+#[test]
+fn zero_accepted_frames_stay_provisional_even_with_known_latency() {
+    let (mut reg, instance, snap) = playing(ScoringMode::WholeSong);
+    let clock = clock(0);
+    let scorer = scorer(clock.epoch());
+    let _sink = RegistryCredit {
+        registry: &mut reg,
+        origin: origin(instance, &snap),
+    };
+    assert!(scorer.latest_frame().is_none());
+    let result = scorer.finish(snap.score_eligibility);
+    assert_eq!(result.result.frames.accepted, 0);
+    assert_eq!(result.finality, Finality::Provisional);
+}
+
+/// { 責務: [読取上限0の回は何も読まず、報告も採点もすべて0件のままであることを確かめる] }
+#[test]
+fn pump_with_zero_read_limit_reads_nothing() {
+    let (mut reg, instance, snap) = playing(ScoringMode::WholeSong);
+    let clock = clock(0);
+    let epoch = clock.epoch();
+    let mic = FakeMic {
+        samples: sing(epoch, 0),
+        next: 0.into(),
+    };
+    let mut sink = RegistryCredit {
+        registry: &mut reg,
+        origin: origin(instance, &snap),
+    };
+    let mut live = scorer(epoch);
+    let report = live.pump(&mic, &clock, &mut sink, 1_000, 0).unwrap();
+    assert_eq!(report, PumpReport::default());
+    assert_eq!(mic.next.get(), 0, "上限0ではmicから読まない");
+    assert!(live.latest_frame().is_none());
 }

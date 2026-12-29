@@ -15,13 +15,13 @@ from pathlib import Path
 
 # 証明書信頼ストア対応(#66)で要求する最小版。
 REQUIRED_MINIMUMS: dict[str, tuple[int, ...]] = {
-    "pip": (26, 2, 2),
-    "certifi": (2026, 10, 19),
+    "pip": (26, 3, 1),
+    "certifi": (2026, 11, 20),
 }
 # 使っている場合だけ最小版を要求する。未使用なら「未導入」として記録する。
 OPTIONAL_MINIMUMS: dict[str, tuple[int, ...]] = {
-    "uv": (0, 13, 4),
-    "sigstore": (4, 5, 1),
+    "uv": (0, 14, 0),
+    "sigstore": (4, 6, 0),
 }
 TRUST_OVERRIDE_VARIABLES = (
     "SSL_CERT_FILE",

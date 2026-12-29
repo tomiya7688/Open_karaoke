@@ -89,7 +89,7 @@ fn notes() -> NotesDocument {
     }
 }
 
-/// { 責務: [captureの`stream_base`がsong 0に対応する時計。前進したepochを返す場合は`advance`] }
+/// { 責務: [captureの`stream_base`がsong 0に対応する時計(合成の遅延推定値0)。前進したepochを返す場合は`advance`] }
 fn anchored(mut clock: ClockSession, advance: bool, stream_base: u64) -> ClockSession {
     let epoch = if advance {
         clock.begin_new_epoch().unwrap()
@@ -103,7 +103,9 @@ fn anchored(mut clock: ClockSession, advance: bool, stream_base: u64) -> ClockSe
             stream_sample: stream_base,
             song_sample: 0,
             drift_ppm: 0,
-            latency: LatencyCalibration::Unknown,
+            latency: LatencyCalibration::Estimated {
+                compensation_samples: 0,
+            },
         })
         .unwrap();
     clock

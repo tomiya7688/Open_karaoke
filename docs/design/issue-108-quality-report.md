@@ -65,6 +65,15 @@
   - `onset_timing`を有効にした整列では、`aligned`が「全文字がscore閾値以上」を意味しなくなります。品質の判定でscoreの下限を前提にする場合は、行のフラグ`onset_timing`と文字ごとの`score`を見る必要があります（現在の品質レポートはscoreの下限を前提にしていません）。
   - 実モデルでの精度は未検証です（scripted emissionでの契約テストのみ）。
 
+## 差分だけの再解析計画（108.6a）
+要約: 前回のレポートから変わった指摘だけを再解析の対象にします。`plan_repairs`の省略可能な引数`previous`で指定します。
+
+- `previous`には、再解析を試し終えたレポートを渡します（`finalize_report`の結果など）。省略時の計画は従来と同じです。
+- 指摘の全項目（コード・段・範囲・校正状態・値）が前回にもあれば区間を作らず、`skipped`に理由`unchanged`で残します。
+- 評価器（閾値を含む）・入力artifact・段モデルのどれかが前回と違う場合は、差分を取らず全指摘を対象にします。古い結果を使い回さないためです。
+- 変わった指摘の区間の文脈に、変わっていない同じ段の指摘が入る場合は、`execute_plan`がその指摘も再評価します。
+- 未確認: 実Adapter・Job接続はありません（合成flagでの契約テストのみ）。
+
 ## 識別子の取り決め
 - `parent_report_sha256` と `RepairPlan.input_fingerprint` は親レポートの `report_sha256`（`QualityReport.sha256()`）と一致させる。`execute_plan` は別レポート用の計画を拒否する。
 - `ModelRef.model_id` はAdapterの`info.id`をそのまま保持する（ハイフン可）。`options_sha256`は`*_artifact`を除いた正規JSONで、同じ曲・設定ならjobが違っても出力が一致する。

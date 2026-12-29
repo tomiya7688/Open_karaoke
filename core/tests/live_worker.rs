@@ -78,7 +78,7 @@ fn notes() -> NotesDocument {
     }
 }
 
-/// { 責務: [capture位置0がsong 0に対応する時計] }
+/// { 責務: [capture位置0がsong 0に対応する時計(合成の遅延推定値0)] }
 fn clock() -> ClockSession {
     let mut clock = ClockSession::default();
     clock
@@ -88,7 +88,9 @@ fn clock() -> ClockSession {
             stream_sample: 0,
             song_sample: 0,
             drift_ppm: 0,
-            latency: LatencyCalibration::Unknown,
+            latency: LatencyCalibration::Estimated {
+                compensation_samples: 0,
+            },
         })
         .unwrap();
     clock

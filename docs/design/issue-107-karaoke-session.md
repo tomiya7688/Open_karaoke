@@ -36,7 +36,7 @@
 | 107.3b | 実接続スライス: 実`SongLibrary`の検証(`LibrarySongSource`)、既定出力デバイスの排他貸出(`AudioDeviceLeaseProvider`)、状態→再生制御の橋渡しと定期駆動、`POST /karaoke-sessions`、本番組み立て(`core/src/karaoke_runtime.rs`)。マイク採点・出力デバイス選択は含めない | 107.3 | **実装(mock出力のみで検証)** |
 | 107.4 | output presentation timestamp（`ClockSession`のanchor/遅延品質）をpresented報告へ接続、`clock_quality` | #40 | **実装（合成のみ）** |
 | 107.5 | C# client契約（`CoreApiClient`の`GET karaoke-sessions/current`・コマンド送信と、`PlaybackFollower`の一定間隔ポーリング・古いrevision/epochの破棄。#16.2で実装、mock Coreのみ。テスト: `gui/OpenKaraoke.Client.Tests/PlaybackFollowerTests.cs`）は実装済み。SSE上限・購読数の実測（SSEの購読はClient未使用）は未 | #41 #36 | **client実装・実測は未** |
-| 107.6 | リアルタイム音程・採点の接続（credit ledgerを利用）。`LiveScorer`（`core/src/live_scoring.rs`）が、mic PCM→YIN→整数sampleの時刻写像（旧epochは除外・曲開始前はPreRoll）→採点timeline（同じslotは最新優先で1結果）→加点台帳`CreditSink`（`RegistryCredit`）を束ねる。結果は資格で`Finality`を分け、練習・格下げ（seek等）は`provisional`、連続の通しだけ`final`。デバイス無し・合成正弦波のみ（`core/tests/live_scoring.rs`）。音声callbackからは呼ばず、bounded ringを読むworkerが呼ぶ前提。`LiveScorer::pump`が`MicrophoneSource`（実体は`AudioIo`の`read_microphone_timestamped`）を上限付きで読み、採点・加点まで進める。加点は`HostCredit`（`KaraokeSessionHost::credit`経由）でController配下のセッションへ入り、中断後は拒否される。`LiveWorker`（`core/src/live_worker.rs`）がscorerを所有するthreadでtickごとに`pump`し、時計・出所の差し替え（`rebind`、seek/復旧後はepochを進めた時計）と結果取得（`finish`）はchannelの指示で行うため、時計の共有lockは持たない。失敗しても読んだ分の集計と推定器の時系列は欠かさず（`pump_into`）、直近の失敗は`WorkerStats.last_error`へ残して成功で消し、`finish`の前にringの残りを1 tick分取り込み、dropで停止・join（実マイク・CPALは未接続、fake源のみ）。**歌唱セッションへの接続**（`core/src/karaoke_live.rs`、テスト`core/tests/karaoke_live.rs`）: `KaraokeSessionController::with_live_scoring`で`LiveScoringProvider`（実装`WorkerLiveProvider`: マイク・推定器・時計をclosureで注入）を有効にすると、`prepare`（ready）で`LiveWorker`を起動し、各`pump`で`transport_epoch`が変わった再生中に新しい時計へ`rebind`（旧epochのframeは`stale_epoch_dropped`、曲開始前は`pre_roll`で採点・加点しない）、最新の音程frameを`KaraokeSessionHost::live_score`へ載せる。貸出の返却（stop・曲末・中断のどの経路でも）で`finish`し、その時点の`score_eligibility`で`final`/`provisional`を付ける。マイクを開けない・初期化に失敗した時はセッションを壊さず採点なし（`live_score.status=unavailable`、`eligible=false`、`reason=microphone_unavailable`）で再生を続ける。切替失敗は`scoring_rebind_failed`、worker停止は`scoring_worker_stopped`。`GET /karaoke-sessions/{id}`は既存のsnapshotへ`live_score`を**追加のみ**（採点未接続ならキー無し）。新しいendpointは無い。本番への配線（実マイク・capture anchor）は未接続 | #14 | **実装（mock マイクで検証。実マイクは未確認）** |
+| 107.6 | リアルタイム音程・採点の接続（credit ledgerを利用）。`LiveScorer`（`core/src/live_scoring.rs`）が、mic PCM→YIN→整数sampleの時刻写像（旧epochは除外・曲開始前はPreRoll）→採点timeline（同じslotは最新優先で1結果）→加点台帳`CreditSink`（`RegistryCredit`）を束ねる。結果は資格で`Finality`を分け、練習・格下げ（seek等）は`provisional`、遅延品質が分かる連続の通しだけ`final`。採点へ取り込んだframeに遅延`Unknown`が1つでもある場合と、取り込みが0件の場合も`provisional`。デバイス無し・合成正弦波のみ（`core/tests/live_scoring.rs`）。音声callbackからは呼ばず、bounded ringを読むworkerが呼ぶ前提。`LiveScorer::pump`が`MicrophoneSource`（実体は`AudioIo`の`read_microphone_timestamped`）を上限付きで読み、採点・加点まで進める。加点は`HostCredit`（`KaraokeSessionHost::credit`経由）でController配下のセッションへ入り、中断後は拒否される。`LiveWorker`（`core/src/live_worker.rs`）がscorerを所有するthreadでtickごとに`pump`し、時計・出所の差し替え（`rebind`、seek/復旧後はepochを進めた時計）と結果取得（`finish`）はchannelの指示で行うため、時計の共有lockは持たない。失敗しても読んだ分の集計と推定器の時系列は欠かさず（`pump_into`）、直近の失敗は`WorkerStats.last_error`へ残して成功で消し、`finish`の前にringの残りを1 tick分取り込み、dropで停止・join（実マイク・CPALは未接続、fake源のみ）。**歌唱セッションへの接続**（`core/src/karaoke_live.rs`、テスト`core/tests/karaoke_live.rs`）: `KaraokeSessionController::with_live_scoring`で`LiveScoringProvider`（実装`WorkerLiveProvider`: マイク・推定器・時計をclosureで注入）を有効にすると、`prepare`（ready）で`LiveWorker`を起動し、各`pump`で`transport_epoch`が変わった再生中に新しい時計へ`rebind`（旧epochのframeは`stale_epoch_dropped`、曲開始前は`pre_roll`で採点・加点しない）、最新の音程frameを`KaraokeSessionHost::live_score`へ載せる。貸出の返却（stop・曲末・中断のどの経路でも）で`finish`し、その時点の`score_eligibility`と取り込んだframeの遅延品質で`final`/`provisional`を付ける。マイクを開けない・初期化に失敗した時はセッションを壊さず採点なし（`live_score.status=unavailable`、`eligible=false`、`reason=microphone_unavailable`）で再生を続ける。切替失敗は`scoring_rebind_failed`、worker停止は`scoring_worker_stopped`。`GET /karaoke-sessions/{id}`は既存のsnapshotへ`live_score`を**追加のみ**（採点未接続ならキー無し）。新しいendpointは無い。本番への配線（実マイク・capture anchor）は未接続 | #14 | **実装（mock マイクで検証。実マイクは未確認）** |
 | 107.7 | GUI接続・hotplug復旧UI・実機ゲート | #16 #40 #19 | 未 |
 
 ## 107.1 データ契約
@@ -86,7 +86,7 @@ seekは `s < duration_samples` のみ（`out_of_range`）。内部イベント: 
 | GET | `/karaoke-sessions/current` | 現行セッションのsnapshot。無ければ404 `session_not_found` |
 | GET | `/karaoke-sessions/{id}` | 指定セッションのsnapshot（未知は404） |
 | POST | `/karaoke-sessions/{id}/commands` | 本文 `{core_instance_id, command_id, expected_revision, command:{type:play\|pause\|seek\|stop, song_sample?}}`。成功は `{disposition, snapshot}`。`expected_revision`はStopのみ省略可 |
-| GET | `/karaoke-sessions/{id}/events[?after=N]` | SSE。`Last-Event-ID`でも再開位置を指定可 |
+| GET | `/karaoke-sessions/{id}/events[?after=N]` | SSE。`Last-Event-ID`でも再開位置を指定可。両方ある時の順序は「SSEの再開位置の優先順位」 |
 
 - 失敗は `{"error","code"}`。`code`は`KaraokeError::code()`。HTTP: 未知session=404、`out_of_range`等の値不正=422、状態競合（stale_revision/stale_instance/command_id_conflict/not_ready/terminal/device_unavailable/session_busy）=409。未知フィールド・未知のtype・seekの`song_sample`欠落は4xx。失敗は状態を変えない。
 - クライアントは**セッション作成・準備完了・提示位置・採点区間・中断を報告できない**（routeを作らない）。これらは将来のControllerが`KaraokeSessionHost`経由で行い、位置は提示済みtimestampだけ（AC6）。host経由の変更は同じlock内でイベントを配信し、配信漏れ・順序入替えを防ぐ。
@@ -94,6 +94,28 @@ seekは `s < duration_samples` のみ（`out_of_range`）。内部イベント: 
 - SSEの採点更新: 採点が接続されたセッションは、現在値と変化をevent名`live_score`（本文`{session_id, live_score}`、`live_score`は`GET`と同じ形）で流す。`id`は付けず、`event_seq`と再開位置を変えない。最新値だけを保持して途中の値はまとめ、同じ値は再送しない（件数64のイベントログには入れない）。終端状態を送った後は、`status`が`active`でなくなった値を送って閉じる。確定しなければ5秒で閉じて購読枠を返す。
 - SSEの同時購読は全セッション合計8本（超過は429 `too_many_subscriptions`）。8は暫定で、実測は107.5。Core停止中（`begin_shutdown`後）のコマンド・購読は503。
 - 世代: 実行ファイルは`CoreSession`のinstance_idを`with_core_instance_id`で渡す。再起動後の新しいhostは旧セッションを知らず、旧世代宛のコマンドは`stale_instance`（AC8）。
+
+### SSEの再開位置の優先順位
+
+方針は「`Last-Event-ID`を優先し、無い時だけ`?after=`を使う」です。`events`はこの順序で実装済みです。
+
+| 指定 | 現在の実装（`events`） | 方針 |
+|---|---|---|
+| `?after=`だけ | `?after=`から再開 | 同じ |
+| `Last-Event-ID`だけ | ヘッダーから再開（数値でなければ400 `invalid_last_event_id`） | 同じ |
+| 両方 | ヘッダーから再開（数値でなければ400。`?after=`は読まない） | ヘッダーから再開（数値でなければ400） |
+| どちらも無し | 現在の`snapshot`から | 同じ |
+
+理由は次のとおりです。
+
+- 慣習: SSE（WHATWG HTML）の`EventSource`は、最後に受け取った`id`を再接続時の`Last-Event-ID`ヘッダーで送ります。URLのクエリは初回の開始位置、ヘッダーは最新の受信位置という役割になります。
+- 再接続時の挙動: `EventSource`は同じURLへ再接続するため、初回に付けた`?after=N`が古いまま残ります。`?after=`を優先すると、受信済みの`state`を送り直すか、ログから落ちていれば不要な`gap`になります。ヘッダーを優先すれば最新の位置から続きます。`id`を1件も受けていなければヘッダーは無く、`?after=`が使われます。
+- 既存の実装: サーバーは両方を読めます（`core/src/karaoke_session_api.rs`の`events`）。C# client（`CoreApiClient.OpenSessionEventsAsync`）は`Last-Event-ID`だけを送るため、順序の違いの影響を受けません。テストT7は片方ずつの確認です。両方を指定した場合は`both_resume_positions_prefer_last_event_id`で固定しています。
+
+#### 変更内容（実装済み）
+
+- `events`の判定順を、`Last-Event-ID`、`?after=`の順に入れ替えました。
+- 宣言コメントと、両方を指定した場合（値が異なる場合と、ヘッダーが不正な場合）のテストを追加しました。
 
 ### 107.2 受入条件の照合（テスト名 = `core/tests/karaoke_session_api.rs`）
 | # | 条件 | テスト |

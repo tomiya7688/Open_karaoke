@@ -1086,7 +1086,7 @@ fn aggregate(notes: &[NoteScore]) -> AggregateScore {
         ///   戻り値: [`Option<f64>`: 平均。重みが0ならNone]
         /// }
         fn value(&self) -> Option<f64> {
-            (self.weight > 0.0).then(|| self.sum / self.weight)
+            (self.weight > 0.0).then_some(self.sum / self.weight)
         }
     }
     let (mut pitch, mut timing, mut stability, mut coverage, mut total) = (

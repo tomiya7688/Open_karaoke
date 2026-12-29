@@ -45,6 +45,8 @@ Whisper/Stem等の重い推論が走っていても、再生・マイクモニ�
 - 既定値を`inherit`/無制限以外へ変える条件は、[inference_isolation.md](../../release_evaluation/procedures/inference_isolation.md)のHで基準より改善が実測されること。実測前に既定を変えない。
 - 適用位置は`analysis_service.rs`のworker起動（優先度）とJob開始判定（同時数）。audio callbackからは参照しない。
 
+**スレッド数上限(関数のみ)**: `inference_policy::offline_inference_thread_limit(論理CPU数)` は `max(1, 論理CPU数 - 1)` を返します。リアルタイム音声用に論理CPU1個分を残す暫定値で、CPUの固定(affinity)はしません。workerへは未適用で実行は変わらず、効果はUnverifiedです。
+
 **エラー**: 待機中Jobのキャンセル/タイムアウトは既存のcancelled/failed遷移を使う。待機は無期限にしない（上限時間は未決）。
 **スレッド**: ポリシー判定はJob作成/開始時にCoreのasync側で行う。callbackから参照しない。
 
