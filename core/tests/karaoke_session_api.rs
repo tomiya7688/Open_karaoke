@@ -485,6 +485,58 @@ async fn t6_sse_streams_snapshot_then_transitions_and_closes_on_terminal() {
     );
 }
 
+/// {
+///   責務: [両方指定時の再開位置が`Last-Event-ID`優先になることを固定する(`?after=`は無視される)]
+///   処理: [1: `?after=1`と`Last-Event-ID: 2`で3番目のeventから再開する, 2: `?after=2`と不正な`Last-Event-ID`は400になり`?after=`へ戻らない]
+///   引数: [なし(テスト内でfixtureを作る)]
+///   戻り値: [なし(assertで検証する)]
+/// }
+#[tokio::test]
+async fn both_resume_positions_prefer_last_event_id() {
+    let f = fixture();
+    // preparing(1) ready(2) playing(3)
+    send(
+        &f,
+        json!({"type": "play"}),
+        Uuid::new_v4(),
+        revision(&f).await,
+    )
+    .await;
+
+    let response = f
+        .router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/karaoke-sessions/{}/events?after=1", f.session))
+                .header("x-open-karaoke-api-version", "1")
+                .header("last-event-id", "2")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut stream = response.into_body().into_data_stream();
+    assert_eq!(read_events(&mut stream, 1).await[0].1["event_seq"], 3);
+    drop(stream);
+
+    let bad = f
+        .router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/karaoke-sessions/{}/events?after=2", f.session))
+                .header("x-open-karaoke-api-version", "1")
+                .header("last-event-id", "not-a-number")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+}
+
 /// T7: 再接続。`after`/`Last-Event-ID`は続きから送り、ログから落ちた位置はgapとsnapshotで復旧させる。
 #[tokio::test]
 async fn t7_reconnect_resumes_or_reports_a_gap() {
@@ -1116,4 +1168,29 @@ async fn t14_a_terminal_stream_does_not_wait_forever_for_the_final_score() {
     let mut stream = response.into_body().into_data_stream();
     assert_eq!(read_events(&mut stream, 2).await[1].0, "live_score");
     assert_closed(&mut stream, Duration::from_secs(8)).await;
+}
+
+/// T15: 未発行のevent_seqからの再開は、黙って待たせず`gap`と現在snapshotを返し、以降の状態も届く。
+#[tokio::test]
+async fn t15_a_future_resume_position_is_reported_as_a_gap() {
+    let f = fixture();
+    // preparing(1) ready(2)
+    let response = open_events(&f.router, f.session, "?after=99").await;
+    let mut stream = response.into_body().into_data_stream();
+    let gap = read_events(&mut stream, 1).await;
+    assert_eq!(gap[0].0, "gap");
+    assert_eq!(gap[0].1["event_seq"], 2);
+    assert_eq!(gap[0].1["oldest_event_seq"], 1);
+    assert_eq!(gap[0].1["snapshot"]["state"], "ready");
+
+    send(
+        &f,
+        json!({"type": "play"}),
+        Uuid::new_v4(),
+        revision(&f).await,
+    )
+    .await;
+    let next = read_events(&mut stream, 1).await;
+    assert_eq!(next[0].0, "state");
+    assert_eq!(next[0].1["event_seq"], 3);
 }

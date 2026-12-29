@@ -427,3 +427,56 @@ def install_package(
             shutil.rmtree(staging, ignore_errors=True)
     context.report(1.0, "model_package_installed")
     return "installed"
+
+
+def start_package_install(
+    context: AnalysisContext,
+    raw_manifest: bytes,
+    adapters: dict[str, ModelAdapter],
+    *,
+    policy: DownloadPolicy | None = None,
+    transport=None,
+) -> dict[str, str]:
+    """
+    {
+      責務: [start_package_install: REST向けに導入を1回実行し、結果のIDと状態を返す],
+      処理: [
+        1: manifestを検証してIDを取り出す,
+        2: install_packageで導入する(成功・失敗の判定はそのまま上へ伝える),
+        3: IDと導入後の状態を辞書にして返す
+      ],
+      引数: [
+        context: artifact root・中止確認・進捗通知, raw_manifest: manifestのバイト列,
+        adapters: 登録済みAdapterのID別辞書, policy: ダウンロード方針,
+        transport: 通信の差し替え(テスト用。Noneは実HTTPS)
+      ],
+      戻り値: [{"id": パッケージID, "state": InstallState}],
+      副作用: [install_packageと同じ。ネットワークに触れるのは実HTTPS指定時だけ],
+      エラー: [install_packageと同じServiceError・AnalysisCancelled],
+      補足: [非同期化(Job化)はREST層の責務。この関数は同期で、呼び出し側がスレッドで実行する]
+    }
+    """
+    manifest = parse_install_manifest(raw_manifest, adapters)
+    state = install_package(context, raw_manifest, adapters, policy=policy, transport=transport)
+    return {"id": manifest.id, "state": state}
+
+
+def package_install_status(
+    root: Path,
+    package_id: str,
+    *,
+    checkpoint: Callable[[], None] = lambda: None,
+) -> dict[str, str]:
+    """
+    {
+      責務: [package_install_status: REST向けに導入パッケージの状態を返す],
+      処理: [1: installed_stateで状態を確認する, 2: IDと状態を辞書にして返す],
+      引数: [root: artifact root, package_id: パッケージID, checkpoint: 中止確認],
+      戻り値: [{"id": パッケージID, "state": InstallState}],
+      エラー: [ServiceError: invalid_path。IDがパスとして不正・リンクを含む]
+    }
+    """
+    return {
+        "id": package_id,
+        "state": installed_state(root, package_id, checkpoint=checkpoint),
+    }

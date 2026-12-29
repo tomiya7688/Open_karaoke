@@ -371,7 +371,7 @@ impl KaraokeSessionHost {
 
     /// {
     ///   責務: [`subscribe`: 取りこぼしなく(購読開始と過去分の取得を同じlockで行い)購読を始める(内部)]
-    ///   処理: [1: SSE予算を確保する(無ければ`None`), 2: lock中に状態と採点の購読を開始する, 3: `after`が有れば過去分またはgapを、無ければ現在のsnapshotを作る]
+    ///   処理: [1: SSE予算を確保する(無ければ`None`), 2: lock中に状態と採点の購読を開始する, 3: `after`が有れば過去分またはgapを、無ければ現在のsnapshotを作る。最新のevent_seqより先の`after`もgapにして再同期させる]
     ///   引数: [session_id, after: 受信済みの最後のevent_seq]
     ///   戻り値: [`Result<Option<KaraokeEventStream>, KaraokeError>`: 予算超過ならNone]
     /// }
@@ -395,6 +395,20 @@ impl KaraokeSessionHost {
                 event_seq: last_seq,
                 snapshot: snapshot.clone(),
             }),
+            // 未発行のseqを受信済みと言う相手は状態がずれているので、現在状態を送り直す。
+            Some(after) if after > last_seq => {
+                let oldest_event_seq = match session.events_after(0) {
+                    EventsAfter::Events(events) => {
+                        events.first().map_or(last_seq, |event| event.event_seq)
+                    }
+                    EventsAfter::Gap { oldest_event_seq } => oldest_event_seq,
+                };
+                backlog.push_back(StreamItem::Gap {
+                    oldest_event_seq,
+                    event_seq: last_seq,
+                    snapshot: snapshot.clone(),
+                });
+            }
             Some(after) => match session.events_after(after) {
                 EventsAfter::Events(events) => {
                     for event in events {
@@ -860,7 +874,7 @@ async fn command(
 ///   責務: [`events`: 状態イベントと採点更新の上限付きSSE購読]
 ///   処理: [
 ///     1: 停止中なら503,
-///     2: `after`(query)または`Last-Event-ID`を読む(不正値は400),
+///     2: `Last-Event-ID`を優先して読み(不正値は400)、無い時だけ`after`(query)を使う,
 ///     3: 購読を開始する(同時8本まで、超過は429),
 ///     4: `after`なしは現在のsnapshot、ありは続きのeventまたはgapを送り、以降をliveで流す,
 ///     5: 採点が接続されていれば現在値と変化をevent名`live_score`(`id`なし、最新値へまとめる)で流す
@@ -875,9 +889,9 @@ async fn events(
     headers: HeaderMap,
 ) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, KaraokeApiError> {
     ensure_running(&state)?;
-    let after = match (query.after, headers.get("last-event-id")) {
-        (Some(after), _) => Some(after),
-        (None, Some(value)) => Some(
+    // Last-Event-ID を ?after= より優先する。ヘッダーが無い時だけ ?after= を使う。
+    let after = match (headers.get("last-event-id"), query.after) {
+        (Some(value), _) => Some(
             value
                 .to_str()
                 .ok()
@@ -888,6 +902,7 @@ async fn events(
                     message: "invalid_request: Last-Event-ID must be an event_seq".to_owned(),
                 })?,
         ),
+        (None, Some(after)) => Some(after),
         (None, None) => None,
     };
     let stream = state

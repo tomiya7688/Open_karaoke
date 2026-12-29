@@ -40,6 +40,8 @@
 | 16.5 | headless描画smoke拡張とキーボード操作（**実装済み（ヘッドレス・キーボード。実機の目視は未確認）**） | 16.2-16.4 | `Gui.Smoke`で再生中画面が描画され、操作でシークできる |
 曲選択→練習（MIDI/既存伴奏）の最短導線を16.2で先に通し、自動解析曲との統合は後。
 
+歌唱線の描画座標の範囲外: `PitchLineLayout`は有限の横位置を0..1の端に収め、非有限（NaN・Infinity）の横位置は縦位置が決まらない点と同じく線を区切ります（描画へ非有限値を渡さないためです）。描画領域の幅・高さが0以下なら`PitchBarView`は何も描きません。
+
 ## 16.2 実装（PlaybackFollower）
 場所: `gui/OpenKaraoke.Client/PlaybackFollower.cs`・`KaraokeSessionModels.cs`、`ICoreApi.GetCurrentKaraokeSessionAsync` / `SendKaraokeCommandAsync`（`CoreApiClient.cs`）、`ShellViewModel.Playback`（接続でAttach・切断でDetach）、`MainWindow.axaml`の操作行。テスト: `gui/OpenKaraoke.Client.Tests/PlaybackFollowerTests.cs`。
 

@@ -86,14 +86,36 @@ seekは `s < duration_samples` のみ（`out_of_range`）。内部イベント: 
 | GET | `/karaoke-sessions/current` | 現行セッションのsnapshot。無ければ404 `session_not_found` |
 | GET | `/karaoke-sessions/{id}` | 指定セッションのsnapshot（未知は404） |
 | POST | `/karaoke-sessions/{id}/commands` | 本文 `{core_instance_id, command_id, expected_revision, command:{type:play\|pause\|seek\|stop, song_sample?}}`。成功は `{disposition, snapshot}`。`expected_revision`はStopのみ省略可 |
-| GET | `/karaoke-sessions/{id}/events[?after=N]` | SSE。`Last-Event-ID`でも再開位置を指定可 |
+| GET | `/karaoke-sessions/{id}/events[?after=N]` | SSE。`Last-Event-ID`でも再開位置を指定可。両方ある時の順序は「SSEの再開位置の優先順位」 |
 
 - 失敗は `{"error","code"}`。`code`は`KaraokeError::code()`。HTTP: 未知session=404、`out_of_range`等の値不正=422、状態競合（stale_revision/stale_instance/command_id_conflict/not_ready/terminal/device_unavailable/session_busy）=409。未知フィールド・未知のtype・seekの`song_sample`欠落は4xx。失敗は状態を変えない。
 - クライアントは**セッション作成・準備完了・提示位置・採点区間・中断を報告できない**（routeを作らない）。これらは将来のControllerが`KaraokeSessionHost`経由で行い、位置は提示済みtimestampだけ（AC6）。host経由の変更は同じlock内でイベントを配信し、配信漏れ・順序入替えを防ぐ。
-- SSE: `after`なしは最初にevent名`snapshot`（現在状態と最新`event_seq`）、`after`ありは続きの`state`イベント、ログから落ちていれば`gap`（`oldest_event_seq`と現在snapshot）を送る。以降は`state`をliveで送る。各eventの`id`は`event_seq`。終端状態のeventを送ったら、下記の採点値を送り終えてから閉じる。購読開始と過去分の取得は同じlockで行い取りこぼさない。遅い購読者（liveの容量64を超過）は静かに落とさずストリームを閉じ、クライアントは再接続して`snapshot`/`gap`で復旧する。
+- SSE: `after`なしは最初にevent名`snapshot`（現在状態と最新`event_seq`）、`after`ありは続きの`state`イベント、ログから落ちていれば`gap`（`oldest_event_seq`と現在snapshot）を送る。`after`（`Last-Event-ID`含む）が最新の`event_seq`より先の場合も、状態がずれているとみなして`gap`を送る。以降は`state`をliveで送る。各eventの`id`は`event_seq`。終端状態のeventを送ったら、下記の採点値を送り終えてから閉じる。購読開始と過去分の取得は同じlockで行い取りこぼさない。遅い購読者（liveの容量64を超過）は静かに落とさずストリームを閉じ、クライアントは再接続して`snapshot`/`gap`で復旧する。
 - SSEの採点更新: 採点が接続されたセッションは、現在値と変化をevent名`live_score`（本文`{session_id, live_score}`、`live_score`は`GET`と同じ形）で流す。`id`は付けず、`event_seq`と再開位置を変えない。最新値だけを保持して途中の値はまとめ、同じ値は再送しない（件数64のイベントログには入れない）。終端状態を送った後は、`status`が`active`でなくなった値を送って閉じる。確定しなければ5秒で閉じて購読枠を返す。
 - SSEの同時購読は全セッション合計8本（超過は429 `too_many_subscriptions`）。8は暫定で、実測は107.5。Core停止中（`begin_shutdown`後）のコマンド・購読は503。
 - 世代: 実行ファイルは`CoreSession`のinstance_idを`with_core_instance_id`で渡す。再起動後の新しいhostは旧セッションを知らず、旧世代宛のコマンドは`stale_instance`（AC8）。
+
+### SSEの再開位置の優先順位
+
+方針は「`Last-Event-ID`を優先し、無い時だけ`?after=`を使う」です。`events`はこの順序で実装済みです。
+
+| 指定 | 現在の実装（`events`） | 方針 |
+|---|---|---|
+| `?after=`だけ | `?after=`から再開 | 同じ |
+| `Last-Event-ID`だけ | ヘッダーから再開（数値でなければ400 `invalid_last_event_id`） | 同じ |
+| 両方 | ヘッダーから再開（数値でなければ400。`?after=`は読まない） | ヘッダーから再開（数値でなければ400） |
+| どちらも無し | 現在の`snapshot`から | 同じ |
+
+理由は次のとおりです。
+
+- 慣習: SSE（WHATWG HTML）の`EventSource`は、最後に受け取った`id`を再接続時の`Last-Event-ID`ヘッダーで送ります。URLのクエリは初回の開始位置、ヘッダーは最新の受信位置という役割になります。
+- 再接続時の挙動: `EventSource`は同じURLへ再接続するため、初回に付けた`?after=N`が古いまま残ります。`?after=`を優先すると、受信済みの`state`を送り直すか、ログから落ちていれば不要な`gap`になります。ヘッダーを優先すれば最新の位置から続きます。`id`を1件も受けていなければヘッダーは無く、`?after=`が使われます。
+- 既存の実装: サーバーは両方を読めます（`core/src/karaoke_session_api.rs`の`events`）。C# client（`CoreApiClient.OpenSessionEventsAsync`）は`Last-Event-ID`だけを送るため、順序の違いの影響を受けません。テストT7は片方ずつの確認です。両方を指定した場合は`both_resume_positions_prefer_last_event_id`で固定しています。
+
+#### 変更内容（実装済み）
+
+- `events`の判定順を、`Last-Event-ID`、`?after=`の順に入れ替えました。
+- 宣言コメントと、両方を指定した場合（値が異なる場合と、ヘッダーが不正な場合）のテストを追加しました。
 
 ### 107.2 受入条件の照合（テスト名 = `core/tests/karaoke_session_api.rs`）
 | # | 条件 | テスト |
@@ -112,6 +134,7 @@ seekは `s < duration_samples` のみ（`out_of_range`）。内部イベント: 
 | T12 | 採点更新の順序とGETとの一致 | `t12_score_updates_are_streamed_in_order_and_match_get` |
 | T13 | 作成→再生→停止の後に確定採点が届いて閉じる | `t13_final_score_follows_the_stopped_state_before_the_stream_closes` |
 | T14 | 終端後の確定待ちは期限で閉じる | `t14_a_terminal_stream_does_not_wait_forever_for_the_final_score` |
+| T15 | 最新より先の`after`は`gap`で再同期する（AC11） | `t15_a_future_resume_position_is_reported_as_a_gap` |
 
 ## 107.3 Controller（合成のみ・実装済み）
 場所: `core/src/karaoke_controller.rs`、テスト: `core/tests/karaoke_controller.rs`。既存公開APIは変えず追加のみ(`pub mod karaoke_controller`、`KaraokeSessionHost::recover`)。デバイスは開かない。
