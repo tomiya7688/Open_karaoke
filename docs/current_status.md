@@ -14,7 +14,7 @@
 | Coreセッション認証 | 起動元stdinパイプから秘密を受け取りBearer認証。単一信頼セッション | `session.rs`、[Desktop session](desktop_session.md) |
 | Python子プロセス監視 | 起動・復旧・Core終了時のworker停止あり | `analysis_service.rs`、[Analysis Service](analysis_service.md) |
 | 曲データJSON / migration | 実装あり | `song_data.rs`、[Song Format](song_format.md) |
-| 入力変換 / 48kHz正規化 | 実装あり。FFmpeg必要、全曲Jobへの接続は未完 | `audio_import.rs`、[Audio Import](audio_import.md) |
+| 入力変換 / 48kHz正規化 | 実装あり。Rust `audio.import` Jobと、C# `SongIngestFlow`（audio.import → analysis.song → song.import）で全曲Jobへ接続済み。FFmpeg必要。実モデルでの通し・Windows実行・CI外の検証は未確認 | `audio_import.rs`、[Audio Import](audio_import.md) |
 | ボーカル分離 | UMX-HQ Adapterあり / 実録評価未完 | `stems.py`、[Stem Separation](stem_separation.md) |
 | 歌詞候補生成 | Whisper Adapterあり / 実録評価未完 | `lyrics.py`、[Lyric Transcription](lyric_transcription.md) |
 | 歌詞整列・参照歌詞 | 日本語CTC Adapterあり / 実録評価未完 | `alignment.py`、[Lyric Alignment](lyric_alignment.md) |
