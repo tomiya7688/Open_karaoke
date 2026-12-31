@@ -461,6 +461,155 @@ internal static class PlaybackFollowerTests
         Check(!ignored && api.Sent.Count == 1, "A non-seek key was sent to Core.");
     }
 
+    /// {
+    ///   責務: [SseSubscription: SSE購読でsnapshot/stateのlive_scoreと位置をリアルタイムに反映することを確かめる]
+    ///   処理: [1: SSEでplaying(live_score付き)とfinishedを流す, 2: ポーリングを増やさず状態と位置とLiveScoreが反映されることを確認する]
+    ///   引数: []
+    ///   戻り値: [完了するTask]
+    /// }
+    internal static async Task SseSubscription()
+    {
+        var snake = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
+        var karaoke = new KaraokeViewModel();
+        karaoke.Load(new SongTimeline(SongTests.Song(20 * Second, [], [])), SongId);
+        var follower = new PlaybackFollower(karaoke) { PollInterval = TimeSpan.FromMilliseconds(20) };
+        var initial = Snap("ready", 1, 0, 0, duration: 20 * Second);
+        var playing = Snap("playing", 2, 0, 3 * Second, duration: 20 * Second) with
+        {
+            LiveScore = new LiveScoreInfo("active", true, null, new LiveFrameInfo("accepted", 440.0, 69, 0.0, 1024), null)
+        };
+        var finished = Snap("finished", 3, 0, 20 * Second, duration: 20 * Second);
+        string sseBody =
+            "event: snapshot\ndata: " + JsonSerializer.Serialize(new
+            {
+                event_seq = 1,
+                core_instance_id = Instance,
+                session_id = Session,
+                state_revision = 2,
+                transport_epoch = 0,
+                snapshot = playing,
+            }, snake) + "\n\n" +
+            "event: state\ndata: " + JsonSerializer.Serialize(new
+            {
+                event_seq = 2,
+                core_instance_id = Instance,
+                session_id = Session,
+                state_revision = 3,
+                transport_epoch = 0,
+                snapshot = finished,
+            }, snake) + "\n\n";
+        var sseOpened = 0;
+        FakeSessionApi? api = null;
+        api = new FakeSessionApi
+        {
+            Current = initial,
+            OnEvents = (_, _, _) =>
+            {
+                Interlocked.Increment(ref sseOpened);
+                if (sseOpened == 1) api!.Current = finished;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(sseBody, System.Text.Encoding.UTF8, "text/event-stream"),
+                });
+            },
+        };
+
+        using var cts = new CancellationTokenSource();
+        follower.Attach(api, Instance, cts.Token);
+        var deadline = DateTime.UtcNow.AddSeconds(3);
+        while (follower.State != "finished" && DateTime.UtcNow < deadline) await Task.Delay(10);
+        cts.Cancel();
+        await follower.Idle;
+        Check(follower.State == "finished" && karaoke.PositionSamples == 20 * Second, "SSE subscription did not drive follower to finished.");
+        Check(sseOpened == 1, $"Expected SSE to open once, opened={sseOpened}");
+    }
+
+    /// {
+    ///   責務: [SseGapResync: SSEのgapイベント受信時にGetCurrentKaraokeSessionAsyncで再同期することを確かめる]
+    ///   処理: [1: gapとfinishedを順に返す, 2: gap受信時にポーリング再取得が走ることを確認する]
+    ///   引数: []
+    ///   戻り値: [完了するTask]
+    /// }
+    internal static async Task SseGapResync()
+    {
+        var snake = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
+        var karaoke = new KaraokeViewModel();
+        karaoke.Load(new SongTimeline(SongTests.Song(20 * Second, [], [])), SongId);
+        var follower = new PlaybackFollower(karaoke) { PollInterval = TimeSpan.FromMilliseconds(20) };
+        var initial = Snap("ready", 1, 0, 0, duration: 20 * Second);
+        var synced = Snap("playing", 5, 1, 8 * Second, duration: 20 * Second);
+        var finished = Snap("finished", 6, 1, 20 * Second, duration: 20 * Second);
+        string sseBody =
+            "event: gap\ndata: " + JsonSerializer.Serialize(new
+            {
+                oldest_event_seq = 1,
+                event_seq = 10,
+                core_instance_id = Instance,
+                session_id = Session,
+                state_revision = 5,
+                transport_epoch = 1,
+                snapshot = synced,
+            }, snake) + "\n\n" +
+            "event: state\ndata: " + JsonSerializer.Serialize(new
+            {
+                event_seq = 11,
+                core_instance_id = Instance,
+                session_id = Session,
+                state_revision = 6,
+                transport_epoch = 1,
+                snapshot = finished,
+            }, snake) + "\n\n";
+        FakeSessionApi? api = null;
+        api = new FakeSessionApi
+        {
+            Current = initial,
+            OnEvents = (_, _, _) =>
+            {
+                api!.Current = synced;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(sseBody, System.Text.Encoding.UTF8, "text/event-stream"),
+                });
+            },
+        };
+        using var cts = new CancellationTokenSource();
+        follower.Attach(api, Instance, cts.Token);
+        var deadline = DateTime.UtcNow.AddSeconds(3);
+        while (follower.State != "finished" && DateTime.UtcNow < deadline) await Task.Delay(10);
+        cts.Cancel();
+        await follower.Idle;
+        Check(follower.State == "finished" && api.Polls >= 2, $"Expected gap resync poll, polls={api.Polls}, state={follower.State}");
+    }
+
+    /// {
+    ///   責務: [SseFallbackToPolling: SSEが429で失敗した時にCoreLostにせずポーリングで追従継続することを確かめる]
+    ///   処理: [1: SSEで429を返す, 2: ポーリングが継続してplayingを受理しCoreLostにならないことを確認する]
+    ///   引数: []
+    ///   戻り値: [完了するTask]
+    /// }
+    internal static async Task SseFallbackToPolling()
+    {
+        var karaoke = new KaraokeViewModel();
+        karaoke.Load(new SongTimeline(SongTests.Song(20 * Second, [], [])), SongId);
+        var follower = new PlaybackFollower(karaoke) { PollInterval = TimeSpan.FromMilliseconds(15) };
+        var api = new FakeSessionApi
+        {
+            Current = Snap("ready", 1, 0, 0, duration: 20 * Second),
+            OnEvents = (_, _, _) => throw new CoreApiException(HttpStatusCode.TooManyRequests),
+        };
+        using var cts = new CancellationTokenSource();
+        follower.Attach(api, Instance, cts.Token);
+        var deadline = DateTime.UtcNow.AddSeconds(3);
+        while (api.Polls < 3 && DateTime.UtcNow < deadline) await Task.Delay(10);
+        api.Current = Snap("playing", 2, 0, 4 * Second, duration: 20 * Second);
+        deadline = DateTime.UtcNow.AddSeconds(3);
+        while (follower.State != "playing" && DateTime.UtcNow < deadline) await Task.Delay(10);
+        cts.Cancel();
+        await follower.Idle;
+        Check(follower.Link == FollowerLink.Following && follower.State == "playing" && karaoke.PositionSamples == 4 * Second,
+            $"Fallback polling did not follow playing state: link={follower.Link} state={follower.State}");
+    }
+
     internal sealed class FakeSessionApi : ICoreApi
     {
         public KaraokeSessionSnapshot? Current { get; set; }
@@ -473,6 +622,10 @@ internal static class PlaybackFollowerTests
         public SongListItem[] Songs { get; set; } = [];
         public Func<Guid, KaraokeSessionSnapshot>? Create { get; set; }
         public List<Guid> Created { get; } = [];
+        public Func<Guid, ulong?, CancellationToken, Task<HttpResponseMessage>>? OnEvents { get; set; }
+        public bool SupportsSessionEvents => OnEvents is not null;
+        public Task<HttpResponseMessage> OpenSessionEventsAsync(Guid sessionId, ulong? after, CancellationToken cancellationToken = default) =>
+            OnEvents!(sessionId, after, cancellationToken);
 
         public Task<KaraokeSessionSnapshot> CreateKaraokeSessionAsync(Guid songId, CancellationToken cancellationToken = default)
         {

@@ -212,6 +212,21 @@ public interface ICoreApi
     Task<KaraokeSessionSnapshot> CreateKaraokeSessionAsync(Guid songId, CancellationToken cancellationToken = default) =>
         throw new NotSupportedException();
 
+    /// {
+    ///   責務: [SupportsSessionEvents: 歌唱セッションのSSE購読を利用できるかを返す]
+    ///   引数: []
+    ///   戻り値: [対応していればtrue]
+    /// }
+    bool SupportsSessionEvents => false;
+
+    /// {
+    ///   責務: [OpenSessionEventsAsync: 歌唱セッションのSSE購読を開始する]
+    ///   引数: [sessionId: 対象セッション, after: 受信済みの最後のevent_seq(無ければnull), cancellationToken: 中断]
+    ///   戻り値: [本文を持つHTTP応答(呼び出し側が破棄する)]
+    /// }
+    Task<HttpResponseMessage> OpenSessionEventsAsync(Guid sessionId, ulong? after, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException();
+
     Task<JobSnapshot> CreateJobAsync(CreateJobRequest job, CancellationToken cancellationToken = default);
     Task<JobSnapshot> GetJobAsync(Guid id, CancellationToken cancellationToken = default);
     Task<JobSnapshot> CancelJobAsync(Guid id, CancellationToken cancellationToken = default);
@@ -617,6 +632,8 @@ public sealed class CoreApiClient : ICoreApi, IDisposable
         }
     }
 
+    public bool SupportsSessionEvents => true;
+
     /// {
     ///   責務: [OpenSessionEventsAsync: 歌唱セッションのSSE購読を開始する(GET karaoke-sessions/{id}/events)]
     ///   処理: [
@@ -629,7 +646,7 @@ public sealed class CoreApiClient : ICoreApi, IDisposable
     ///   エラー: [CoreApiException: 失敗状態, ArgumentException: 空のsessionId]
     ///   補足: [購読は期限で切らない。切断はSessionEventStreamが再接続で扱う]
     /// }
-    internal async Task<HttpResponseMessage> OpenSessionEventsAsync(Guid sessionId, ulong? after, CancellationToken cancellationToken)
+    public async Task<HttpResponseMessage> OpenSessionEventsAsync(Guid sessionId, ulong? after, CancellationToken cancellationToken = default)
     {
         var path = CoreApiRules.KaraokeEventsPath(sessionId);
         using var request = new HttpRequestMessage(HttpMethod.Get, path);

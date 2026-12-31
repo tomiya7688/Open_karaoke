@@ -28,7 +28,7 @@ public enum ApplyResult { Applied, EpochAdvanced, NewSession, StaleRevision, Sta
 ///   ]
 ///   補足: [
 ///     GUIは再生時計も採点も所有しない。位置はCoreが提示済みと報告した48kHz整数sampleだけを使い、補間しない(補間は未実装)。
-///     状態は定期的に取得する(上限付きの一定間隔)。SSEは107.5の実測後に検討する。
+///     状態は進行中セッションがあればSSE(SessionEventStream)で購読し、非対応・失敗時・セッション待機時は上限付き一定間隔で取得する。
 ///     ViewModelの更新はUIの同期コンテキストで行う(awaitの継続で戻る)。描画はaudio callbackと無関係(Coreは別プロセス)。
 ///     Core再接続後は新しいAttachで始まり、旧セッションを自動で再開しない
 ///   ]
@@ -209,8 +209,12 @@ public sealed class PlaybackFollower : INotifyPropertyChanged
     }
 
     /// {
-    ///   責務: [LoopAsync: 一定間隔で状態を取得し続ける]
-    ///   処理: [1: 世代が同じ間、取得して待つことを繰り返す, 2: 中断されたら静かに終わる]
+    ///   責務: [LoopAsync: SSE購読と一定間隔取得を組み合わせて状態を取得し続ける]
+    ///   処理: [
+    ///     1: 世代が同じ間、進行中セッションがありSSE対応ならFollowStreamAsyncでイベントを購読する,
+    ///     2: セッション不在・終端・SSE非対応・SSE失敗時はPollOnceAsyncと待機を繰り返す,
+    ///     3: 中断されたら静かに終わる
+    ///   ]
     ///   引数: [generation: 開始時の世代]
     ///   戻り値: [世代が変わるか中断されたら完了]
     /// }
@@ -220,11 +224,54 @@ public sealed class PlaybackFollower : INotifyPropertyChanged
         {
             while (generation == _generation && !_token.IsCancellationRequested)
             {
+                if (_link != FollowerLink.CoreLost && _api is { SupportsSessionEvents: true } api && _session is { IsTerminal: false } active)
+                {
+                    await FollowStreamAsync(api, active.SessionId, generation);
+                    if (generation != _generation || _token.IsCancellationRequested) break;
+                    // SSE終了・失敗時は現行状態を再確認し、未終了ならポーリングへフォールバックする
+                    await PollOnceAsync();
+                    if (_session is { IsTerminal: false } && _link == FollowerLink.Following)
+                        await Task.Delay(PollInterval, _token);
+                    continue;
+                }
                 await PollOnceAsync();
+                if (generation != _generation || _token.IsCancellationRequested) break;
+                if (_link != FollowerLink.CoreLost && _api is { SupportsSessionEvents: true } && _session is { IsTerminal: false })
+                    continue;
                 await Task.Delay(PollInterval, _token);
             }
         }
         catch (OperationCanceledException) when (_token.IsCancellationRequested) { }
+    }
+
+    /// {
+    ///   責務: [FollowStreamAsync: 指定セッションのSSEイベントを購読し、状態とgapを反映する]
+    ///   処理: [
+    ///     1: SessionEventStream.WatchAsyncでsnapshot/state/gapを順に受け取る,
+    ///     2: 世代が一致する間はApplyへ渡し、gap受信時は現行スナップショットも再同期する,
+    ///     3: 終端イベントで終了し、通信エラーや契約エラー時は呼び出し元のフォールバックへ委ねる
+    ///   ]
+    ///   引数: [api: SSE対応のCore API, sessionId: 購読するセッションID, generation: 開始時の世代]
+    ///   戻り値: [購読終了・失敗後に完了するTask]
+    /// }
+    private async Task FollowStreamAsync(ICoreApi api, Guid sessionId, long generation)
+    {
+        var stream = new SessionEventStream((after, ct) => api.OpenSessionEventsAsync(sessionId, after, ct));
+        try
+        {
+            await foreach (var item in stream.WatchAsync(cancellationToken: _token))
+            {
+                if (generation != _generation) return;
+                Apply(item.Snapshot, allowNewSession: true);
+                if (item.Kind == SessionStreamKind.Gap)
+                    await PollOnceAsync();
+                if (generation != _generation || _session is null || _session.SessionId != sessionId) return;
+            }
+        }
+        catch (OperationCanceledException) when (_token.IsCancellationRequested) { throw; }
+        catch (CoreApiException) { }
+        catch (IOException) { }
+        catch (InvalidDataException) { }
     }
 
     /// {
