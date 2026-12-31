@@ -65,24 +65,24 @@ class AgentUsageGuardTest(unittest.TestCase):
         self.assertEqual(self.read_state()["haiku"], 15)
 
     def test_sonnet_denied_on_empty_state(self):
-        # 立ち上げ期間なし: 空の状態では (0+1)/(0+1)=1.0 > 0.23 なので最初の sonnet も拒否する。
+        # 立ち上げ期間なし: 空の状態では (0+1)/(0+1)=1.0 > 0.10 なので最初の sonnet も拒否する。
         out = guard.decide(agent_call("sonnet"), self.path)
         self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
         self.assertFalse(self.path.exists())
 
     def test_sonnet_allowed_after_four_haiku_by_ratio(self):
-        # 合計 n の時、sonnet 件数 s は (s+1)/(n+1) <= 0.23 で通る。
-        # haiku 3件: (0+1)/(3+1)=0.25 > 0.23 で拒否。
-        self.write_state(haiku=3)
+        # 合計 n の時、sonnet 件数 s は (s+1)/(n+1) <= 0.10 で通る。
+        # haiku 8件: (0+1)/(8+1)=0.111 > 0.10 で拒否。
+        self.write_state(haiku=8)
         out = guard.decide(agent_call("sonnet"), self.path)
         self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
-        # haiku 4件: (0+1)/(4+1)=0.20 <= 0.23 で通り、件数は1になる。
-        self.write_state(haiku=4)
+        # haiku 10件: (0+1)/(10+1)=0.091 <= 0.10 で通り、件数は1になる。
+        self.write_state(haiku=10)
         self.assertIsNone(guard.decide(agent_call("sonnet"), self.path))
         self.assertEqual(self.read_state()["sonnet"], 1)
 
     def test_sonnet_denied_when_over_target(self):
-        # 合計10件、sonnet 4件: (4+1)/(10+1)=0.45 > 0.23 なので拒否。
+        # 合計10件、sonnet 4件: (4+1)/(10+1)=0.45 > 0.10 なので拒否。
         self.write_state(haiku=6, sonnet=4)
         out = guard.decide(agent_call("sonnet"), self.path)
         self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
@@ -92,34 +92,35 @@ class AgentUsageGuardTest(unittest.TestCase):
         self.assertEqual(self.read_state()["sonnet"], 4)
 
     def test_sonnet_allowed_within_target(self):
-        # 合計23件、sonnet 3件: (3+1)/(23+1)=0.167 <= 0.23 なので通す。
-        self.write_state(haiku=20, sonnet=3)
+        # 合計21件、sonnet 1件: (1+1)/(21+1)=0.0909 <= 0.10 なので通す。
+        self.write_state(haiku=20, sonnet=1)
         self.assertIsNone(guard.decide(agent_call("sonnet"), self.path))
-        self.assertEqual(self.read_state()["sonnet"], 4)
+        self.assertEqual(self.read_state()["sonnet"], 2)
 
     def test_sonnet_boundary(self):
-        # 合計24件: sonnet 4件なら (5)/(25)=0.20 で通り、5件なら 6/26=0.2308 で拒否。
-        self.write_state(haiku=20, sonnet=4)
+        # 合計99件: sonnet 9件なら (10)/(100)=0.10 で境界内として通り、10件なら 11/100=0.11 で拒否。
+        self.write_state(haiku=90, sonnet=9)
         self.assertIsNone(guard.decide(agent_call("sonnet"), self.path))
-        self.write_state(haiku=20, sonnet=5)
+        self.assertEqual(self.read_state()["sonnet"], 10)
+        self.write_state(haiku=89, sonnet=10)
         out = guard.decide(agent_call("sonnet"), self.path)
         self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
 
     def test_opus_denied_when_over_target(self):
-        # 合計21件、opus 1件: (1+1)/(21+1)=0.0909 > 0.07 なので拒否。
+        # 合計21件、opus 1件: (1+1)/(21+1)=0.0909 > 0.05 なので拒否。
         self.write_state(haiku=20, opus=1)
         out = guard.decide(agent_call("opus"), self.path)
         self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
 
     def test_opus_allowed_within_target(self):
-        # 合計41件、opus 1件: (1+1)/(41+1)=0.0476 <= 0.07 なので通す。
+        # 合計41件、opus 1件: (1+1)/(41+1)=0.0476 <= 0.05 なので通す。
         self.write_state(haiku=40, opus=1)
         self.assertIsNone(guard.decide(agent_call("opus"), self.path))
         self.assertEqual(self.read_state()["opus"], 2)
 
     def test_model_is_case_insensitive(self):
-        # 大文字小文字の違いは同じ sonnet として判定する（haiku 4件で比率内にしてから確認）。
-        self.write_state(haiku=4)
+        # 大文字小文字の違いは同じ sonnet として判定する（haiku 10件で比率内にしてから確認）。
+        self.write_state(haiku=10)
         self.assertIsNone(guard.decide(agent_call("Sonnet"), self.path))
         self.assertEqual(self.read_state()["sonnet"], 1)
 
@@ -179,8 +180,8 @@ class AgentUsageGuardTest(unittest.TestCase):
 
     def test_render_report_contains_table(self):
         text = guard.render_report(guard.zero_state(), self.path)
-        self.assertIn("| sonnet | 0 | 0.0% | 18.0% |", text)
-        self.assertIn("| opus | 0 | 0.0% | 2.0% |", text)
+        self.assertIn("| sonnet | 0 | 0.0% | 5.0%", text)
+        self.assertIn("| opus | 0 | 0.0% | 0.0%", text)
 
 
 class AgentUsageGuardProcessTest(unittest.TestCase):

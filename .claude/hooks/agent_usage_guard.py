@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 # 各モデル段階の目安の使用割合。haiku は --report の表示用、sonnet / opus は判定に使う。
-TARGETS = {"haiku": 0.80, "sonnet": 0.18, "opus": 0.02}
+TARGETS = {"haiku": 0.95, "sonnet": 0.05, "opus": 0.00}
 # 目安からの許容差。(そのモデルの件数+1)/(合計+1) がこの範囲を超えた時だけ拒否する。
 MARGIN = 0.05
 # 集計するバケット。fork と model 未指定・想定外の値は other に入る。
