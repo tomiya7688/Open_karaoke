@@ -191,6 +191,14 @@ seekは `s < duration_samples` のみ（`out_of_range`）。内部イベント: 
 
 未確認: 実デバイス(WASAPI)での再生・音切れ・実機の提示timestamp、`CpalOutputOpener`の実機動作(Windows)、実マイクを開く副作用(`AudioDeviceStreams::open`は既定入力も開くが、開始も読取もしない)、長時間再生でのfeederの追従。テストの出力はmockで、`AudioIo::render_mock`でcallbackを模擬している。
 
+## 107.6b 採点のオプトイン配線（fake マイクのみで検証）
+場所: `core/src/karaoke_runtime.rs`、`main.rs`。テスト: `core/tests/capture_scoring.rs`。
+
+- 既定は無効です。`OPEN_KARAOKE_LIVE_SCORING=1`の時だけ採点を接続します（未設定と`0`は無効、他の値は起動時に拒否します）。無効ならマイクを開きません。
+- 時計: 準備完了時はanchor無しで、再生前の声は採点しません。再生開始・seek・再開でclock世代を進め、`bind_unknown_capture_anchor`で現在のcapture位置と曲位置を結びます。遅延は`Unknown`のため結果は常に`provisional`です。
+- マイク: `MicrophoneOpener`と`CaptureMicrophone`（`MicrophoneSource`に世代切替を追加）で注入します。実マイク実装は無く、本番で有効化すると`live_score.status=unavailable`になります。
+- 未確認: 実マイク、実機の遅延・精度。pause中に読んだsampleは、直前のanchorで採点slotへ入り得ます（加点は拒否されます。`karaoke_live`の既存挙動です）。
+
 ## 107.4 提示timestampとclock_quality（実装済み・合成のみ）
 場所: `core/src/karaoke_session.rs`、テスト: `core/tests/karaoke_session_clock.rs`。既存公開APIは追加のみ（`ClockQuality`、`PresentedStreamSample`、`SessionSnapshot::clock_quality`、`KaraokeError::ClockRejected`、`report_presented_from_clock`（session/registry/host））。既存`report_presented`は品質`unknown`で動作不変。
 

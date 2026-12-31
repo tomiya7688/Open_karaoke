@@ -14,7 +14,10 @@ use open_karaoke_core::{
     audio_job::AudioImportConfig,
     ffmpeg_bundle::{MediaTools, verify_bundle},
     inference_policy::{WorkerPriority, parse_max_heavy_jobs},
-    karaoke_runtime::{CpalOutputOpener, DEFAULT_PUMP_INTERVAL, KaraokePump, build_controller},
+    karaoke_runtime::{
+        CpalOutputOpener, DEFAULT_PUMP_INTERVAL, KaraokePump, LIVE_SCORING_ENV,
+        UnimplementedMicrophone, build_controller_with_scoring, parse_live_scoring,
+    },
     runtime_layout::{RUNTIME_MANIFEST_FILE, RuntimeLayout, RuntimeManifest},
     song_library::SongLibrary,
 };
@@ -82,6 +85,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Err(std::env::VarError::NotPresent) => None,
         Err(error) => return Err(format!("OPEN_KARAOKE_MAX_HEAVY_JOBS: {error}").into()),
     };
+    // 歌唱採点は明示的に有効化した時だけ接続する(未設定は無効)。
+    let live_scoring = match std::env::var(LIVE_SCORING_ENV) {
+        Ok(text) => parse_live_scoring(Some(&text))?,
+        Err(std::env::VarError::NotPresent) => parse_live_scoring(None)?,
+        Err(error) => return Err(format!("{LIVE_SCORING_ENV}: {error}").into()),
+    };
     let library = SongLibrary::open(data.join("artifacts"), data.join("songs"))?;
     let service = AnalysisService::start(AnalysisConfig {
         python,
@@ -101,11 +110,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 掃除タスクはCoreの終了まで走らせる(ハンドルは保持しない)。
     drop(audio.spawn_import_sweeper(IMPORT_SWEEP_INTERVAL, IMPORT_RETENTION));
     let state = AppState::with_analysis(service.client()).with_core_instance_id(instance_id);
-    // 歌唱セッションの本番組み立て: 実ライブラリ + 既定の出力デバイス(選択UIは#110、マイク採点は実機ゲート後)。
-    let controller = Arc::new(build_controller(
+    // 歌唱セッションの本番組み立て: 実ライブラリ + 既定の出力デバイス(選択UIは#110)。
+    // 実マイク実装は実機ゲート後のため、採点を有効化しても現状は`unavailable`になる。
+    let controller = Arc::new(build_controller_with_scoring(
         state.karaoke_host(),
         library.clone(),
         Arc::new(CpalOutputOpener::new()),
+        live_scoring,
+        Arc::new(UnimplementedMicrophone),
     ));
     let pump = KaraokePump::spawn(Arc::clone(&controller), DEFAULT_PUMP_INTERVAL)?;
     let state = state
