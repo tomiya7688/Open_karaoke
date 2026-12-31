@@ -741,6 +741,12 @@ impl MicrophoneOpener for UnimplementedMicrophone {
 }
 
 /// {
+///   責務: [`OpenMicrophone`: 開いているmic源と持ち主のsession IDの組]
+///   フィールド: [0: session ID, 1: mic源]
+/// }
+type OpenMicrophone<S> = Option<(Uuid, Arc<S>)>;
+
+/// {
 ///   責務: [`capture_scoring_provider`: mic源と譜面からcapture anchor付きの採点接続の作り手を組み立てる]
 ///   処理: [
 ///     1: 開始時はmicを開き、譜面・YIN・採点を作る(時計はanchor無しで、再生前の声は採点しない),
@@ -756,7 +762,7 @@ pub fn capture_scoring_provider<M: MicrophoneOpener>(
     config: WorkerConfig,
 ) -> Arc<dyn LiveScoringProvider> {
     // 開いたmicは、時計を切り替える側からも参照するためsession IDと共に保持する。
-    let current: Arc<Mutex<Option<(Uuid, Arc<M::Source>)>>> = Arc::new(Mutex::new(None));
+    let current: Arc<Mutex<OpenMicrophone<M::Source>>> = Arc::new(Mutex::new(None));
     let opened = Arc::clone(&current);
     Arc::new(WorkerLiveProvider::new(
         move |snapshot: &SessionSnapshot| {
