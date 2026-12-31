@@ -85,12 +85,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Err(std::env::VarError::NotPresent) => None,
         Err(error) => return Err(format!("OPEN_KARAOKE_MAX_HEAVY_JOBS: {error}").into()),
     };
-    // 歌唱採点は明示的に有効化した時だけ接続する(未設定は無効)。
-    let live_scoring = match std::env::var(LIVE_SCORING_ENV) {
-        Ok(text) => parse_live_scoring(Some(&text))?,
-        Err(std::env::VarError::NotPresent) => parse_live_scoring(None)?,
-        Err(error) => return Err(format!("{LIVE_SCORING_ENV}: {error}").into()),
-    };
+    let live_scoring = read_live_scoring_env()?;
     let library = SongLibrary::open(data.join("artifacts"), data.join("songs"))?;
     let service = AnalysisService::start(AnalysisConfig {
         python,
@@ -144,6 +139,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     service.shutdown().await;
     result?;
     Ok(())
+}
+
+/// {
+///   責務: [歌唱採点のオプトイン設定を環境変数から読む]
+///   処理: [1: 環境変数を読む 2: 未設定と0は無効、1は有効として解釈する 3: 不正な値・UTF-8でない値は起動時に拒否する]
+///   引数: [なし（環境変数 `OPEN_KARAOKE_LIVE_SCORING` を参照する）]
+///   戻り値: [`Result<bool, Box<dyn Error>>`: 有効ならtrue、不正な値はエラー]
+/// }
+///
+/// # Errors
+/// 0・1以外の値、またはUTF-8でない値の場合にエラーを返す。
+fn read_live_scoring_env() -> Result<bool, Box<dyn std::error::Error>> {
+    // 歌唱採点は明示的に有効化した時だけ接続する(未設定は無効)。
+    match std::env::var(LIVE_SCORING_ENV) {
+        Ok(text) => Ok(parse_live_scoring(Some(&text))?),
+        Err(std::env::VarError::NotPresent) => Ok(parse_live_scoring(None)?),
+        Err(error) => Err(format!("{LIVE_SCORING_ENV}: {error}").into()),
+    }
 }
 
 /// { 処理: 同梱配置（manifestあり）の場合だけ同梱FFmpegを検査し、失敗はstderrへ警告する。
