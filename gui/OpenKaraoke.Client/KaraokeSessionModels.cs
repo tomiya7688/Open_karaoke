@@ -15,7 +15,7 @@ public sealed record ClockQualityInfo(string Kind, ulong? UncertaintySamples = n
 public sealed record ScoreEligibilityInfo(string Kind, string? Reason = null);
 
 /// {
-///   責務: [KaraokeSessionSnapshot: Coreの歌唱セッション状態の写し(GET karaoke-sessions/current と commands の応答)]
+///   責務: [KaraokeSessionSnapshot: Coreの歌唱セッション状態の写し(GET karaoke-sessions/current・GET karaoke-sessions/{id}・commands の応答)]
 ///   フィールド: [
 ///     SessionId / CoreInstanceId / SongId: 識別子,
 ///     State: preparing | ready | playing | paused | interrupted | finished | stopped | failed,

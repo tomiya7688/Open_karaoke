@@ -108,6 +108,23 @@ internal static class CoreApiRulesTests
         await Throws<InvalidDataException>(() => { CoreApiRules.ValidEdit(new EditedSongResult(Guid.NewGuid(), 2, []), Id); return Task.CompletedTask; });
         await Throws<InvalidDataException>(() => { CoreApiRules.ValidEdit(new EditedSongResult(Id, 2, null!), Id); return Task.CompletedTask; });
 
+        Check(CoreApiRules.KaraokeSessionPath(Id) == $"karaoke-sessions/{Id:D}", "Session read path changed.");
+        await Throws<ArgumentException>(() => { _ = CoreApiRules.KaraokeSessionPath(Guid.Empty); return Task.CompletedTask; });
+
+        var score = new LiveScoreInfo("active", true, null, new LiveFrameInfo("accepted", 440.0, 69, 0.0, 1024), null);
+        var withScore = Session(Id, Id) with { LiveScore = score };
+        Check(CoreApiRules.ValidLiveSession(Id, withScore).LiveScore == score, "Valid live session rejected.");
+        Check(CoreApiRules.ValidLiveSession(Id, Session(Id, Id)).LiveScore is null, "Session without live_score rejected.");
+        var finished = new LiveScoreInfo("finished", true, null, null,
+            new LiveResultInfo("final", new ScoreResultInfo(new ScoreAggregateInfo(null, null, 1.0, null, 80.0, 0, 0, 0))));
+        Check(CoreApiRules.ValidLiveSession(Id, Session(Id, Id) with { LiveScore = finished }).LiveScore == finished, "Final result rejected.");
+        await Throws<InvalidDataException>(() => { CoreApiRules.ValidLiveSession(Guid.NewGuid(), withScore); return Task.CompletedTask; });
+        await Throws<InvalidDataException>(() => { CoreApiRules.ValidLiveSession(Id, Session(Id, Id) with { LiveScore = new LiveScoreInfo("lost", true) }); return Task.CompletedTask; });
+        await Throws<InvalidDataException>(() => { CoreApiRules.ValidLiveSession(Id, Session(Id, Id) with { LiveScore = new LiveScoreInfo("active", true, null, new LiveFrameInfo("weird")) }); return Task.CompletedTask; });
+        await Throws<InvalidDataException>(() => { CoreApiRules.ValidLiveSession(Id, Session(Id, Id) with { LiveScore = new LiveScoreInfo("active", true, null, new LiveFrameInfo("accepted", double.NaN)) }); return Task.CompletedTask; });
+        await Throws<InvalidDataException>(() => { CoreApiRules.ValidLiveSession(Id, Session(Id, Id) with { LiveScore = new LiveScoreInfo("finished", true, null, null, new LiveResultInfo("maybe", new ScoreResultInfo(new ScoreAggregateInfo(null, null, 1.0, null, 80.0, 0, 0, 0)))) }); return Task.CompletedTask; });
+        await Throws<InvalidDataException>(() => { CoreApiRules.ValidLiveSession(Id, Session(Id, Id) with { LiveScore = new LiveScoreInfo("finished", true, null, null, new LiveResultInfo("final", null!)) }); return Task.CompletedTask; });
+
         Check(CoreApiRules.ValidCreatedSession(Session(Id, Id), Id).SongId == Id, "Valid session rejected.");
         await Throws<InvalidDataException>(() => { CoreApiRules.ValidCreatedSession(Session(Id, Guid.NewGuid()), Id); return Task.CompletedTask; });
 

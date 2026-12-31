@@ -57,13 +57,18 @@ internal static class PlaybackFollowerTests
         var result = await client.SendKaraokeCommandAsync(Session, seek);
         await client.SendKaraokeCommandAsync(Session, seek with { Command = new("pause") });
         Check(result.Disposition == "applied" && calls[0] == "GET /karaoke-sessions/current ", "Unexpected current request: " + calls[0]);
-        Check(calls[1].StartsWith($"POST /karaoke-sessions/{Session:D}/commands {{") && calls[1].Contains("\"expected_revision\":4") &&
-            calls[1].Contains("\"command\":{\"type\":\"seek\",\"song_sample\":48000}") && calls[1].Contains("\"core_instance_id\""),
-            "Unexpected seek request: " + calls[1]);
-        Check(calls[2].Contains("\"command\":{\"type\":\"pause\"}"), "A pause carried a position: " + calls[2]);
+        Check(calls[1] == $"GET /karaoke-sessions/{Session:D} ", "Unexpected live read request: " + calls[1]);
+        Check(calls[2].StartsWith($"POST /karaoke-sessions/{Session:D}/commands {{") && calls[2].Contains("\"expected_revision\":4") &&
+            calls[2].Contains("\"command\":{\"type\":\"seek\",\"song_sample\":48000}") && calls[2].Contains("\"core_instance_id\""),
+            "Unexpected seek request: " + calls[2]);
+        Check(calls[3].Contains("\"command\":{\"type\":\"pause\"}"), "A pause carried a position: " + calls[3]);
 
         using var none = SongTests.TestClient((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound)));
         Check(await none.GetCurrentKaraokeSessionAsync() is null, "404 was not shown as no session.");
+        using var gone = SongTests.TestClient((request, _) => Task.FromResult(request.RequestUri!.PathAndQuery == "/karaoke-sessions/current"
+            ? SongTests.Raw(body)
+            : new HttpResponseMessage(HttpStatusCode.NotFound)));
+        Check(await gone.GetCurrentKaraokeSessionAsync() is null, "A session that ended before the live read was not shown as no session.");
         using var broken = SongTests.TestClient((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.InternalServerError)));
         await Throws<CoreApiException>(() => broken.GetCurrentKaraokeSessionAsync());
         using var badState = SongTests.TestClient((_, _) => Task.FromResult(SongTests.Raw(body.Replace("\"playing\"", "\"warp\""))));
