@@ -4,7 +4,8 @@
 //! default output device: `LibrarySongSource` validates stored songs, `AudioDeviceLeaseProvider`
 //! leases the output exclusively, and the lease bridges the session state (play / pause / seek /
 //! stop) to the audio queue, the WAV feeder and the clock epoch. Microphone scoring and the
-//! capture anchor are deliberately NOT wired here (they wait for the real-device gate).
+//! capture anchor are opt-in only ([`build_controller_with_scoring`], disabled by default); no
+//! real microphone implementation exists yet (it waits for the real-device gate).
 
 #![allow(clippy::doc_markdown)] // JSON-style declaration comments name snake_case fields
 
@@ -13,7 +14,7 @@ use std::{
     io,
     path::PathBuf,
     sync::{
-        Arc,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Sender},
     },
@@ -28,14 +29,22 @@ use crate::{
         ClockAnchor, ClockDomain, ClockEpoch, ClockError, ClockSession, LatencyCalibration,
     },
     audio_device::{AudioDeviceStreams, WasapiMode},
-    audio_engine::AudioIo,
+    audio_engine::{AudioIo, TimestampedMicrophoneSample},
     audio_wav::{WavFeeder, parse_wav},
     karaoke_controller::{
         DeviceLease, DeviceLeaseProvider, KaraokeSessionController, PlaybackReport, PreparedSong,
         SongSource,
     },
+    karaoke_live::{LiveParts, LiveScoringProvider, WorkerLiveProvider},
     karaoke_session::{KaraokeState, SessionSnapshot},
     karaoke_session_api::KaraokeSessionHost,
+    live_scoring::{LiveScorer, MicrophoneSource},
+    live_worker::WorkerConfig,
+    scoring::{
+        ScoringConfig, ScoringSession,
+        estimator::{PitchEstimator, YinConfig, YinEstimator},
+    },
+    song_data::NotesDocument,
     song_library::{AccompanimentFile, SongLibrary},
 };
 
@@ -620,6 +629,210 @@ pub fn build_controller(
         Arc::new(LibrarySongSource::new(library.clone())),
         Arc::new(AudioDeviceLeaseProvider::new(library, opener)),
     )
+}
+
+/// 採点の有効化を指定する環境変数。
+pub const LIVE_SCORING_ENV: &str = "OPEN_KARAOKE_LIVE_SCORING";
+
+/// {
+///   責務: [`parse_live_scoring`: 採点の有効化設定を解釈する]
+///   処理: [1: 未設定と`0`は無効 2: `1`は有効 3: それ以外は拒否する]
+///   引数: [`value`: 環境変数の値(未設定はNone)]
+///   戻り値: [`Result<bool, String>`: 有効ならtrue、不正な値は診断]
+/// }
+///
+/// # Errors
+/// Returns a diagnostic for any value other than `0` or `1`.
+pub fn parse_live_scoring(value: Option<&str>) -> Result<bool, String> {
+    match value {
+        None | Some("0") => Ok(false),
+        Some("1") => Ok(true),
+        Some(other) => Err(format!("{LIVE_SCORING_ENV} must be 0 or 1, got {other:?}")),
+    }
+}
+
+/// {
+///   責務: [`CaptureMicrophone`: capture位置とclock世代を切り替えられるmic源]
+///   フィールド: [なし(実装型が持つ)]
+/// }
+pub trait CaptureMicrophone: MicrophoneSource + Send + Sync + 'static {
+    /// {
+    ///   責務: [`restart`: 以後のsampleを指定のclock世代にし、現在のcapture位置を返す]
+    ///   処理: [1: 世代を切り替える 2: 現在の論理sample位置を返す]
+    ///   引数: [`epoch`: 新しいclock世代]
+    ///   戻り値: [`Result<u64, String>`: capture側の現在の論理sample]
+    /// }
+    ///
+    /// # Errors
+    /// Returns a device diagnostic when the capture cannot switch epochs.
+    fn restart(&self, epoch: ClockEpoch) -> Result<u64, String>;
+}
+
+/// {
+///   責務: [`MicrophoneOpener`: セッションごとにmic源を開く抽象]
+///   フィールド: [Source: 開いたmic源の型]
+/// }
+pub trait MicrophoneOpener: Send + Sync + 'static {
+    /// 開いたmic源の型。
+    type Source: CaptureMicrophone;
+
+    /// {
+    ///   責務: [`open`: mic源を開く]
+    ///   処理: [1: 実装がマイクを開く]
+    ///   引数: []
+    ///   戻り値: [`Result<Self::Source, String>`: 開けなければ診断]
+    /// }
+    ///
+    /// # Errors
+    /// Returns a diagnostic when no usable microphone exists.
+    fn open(&self) -> Result<Self::Source, String>;
+}
+
+/// {
+///   責務: [`NoMicrophone`: 値を持たないmic源(実マイク未実装を型で表す)]
+///   フィールド: []
+/// }
+pub enum NoMicrophone {}
+
+impl MicrophoneSource for NoMicrophone {
+    /// {
+    ///   責務: [`read`: 値が存在しないため呼ばれない]
+    ///   処理: [1: 網羅matchで終える]
+    ///   引数: [_output: 受け取り領域]
+    ///   戻り値: [`usize`]
+    /// }
+    fn read(&self, _output: &mut [TimestampedMicrophoneSample]) -> usize {
+        match *self {}
+    }
+}
+
+impl CaptureMicrophone for NoMicrophone {
+    /// {
+    ///   責務: [`restart`: 値が存在しないため呼ばれない]
+    ///   処理: [1: 網羅matchで終える]
+    ///   引数: [_epoch]
+    ///   戻り値: [`Result<u64, String>`]
+    /// }
+    fn restart(&self, _epoch: ClockEpoch) -> Result<u64, String> {
+        match *self {}
+    }
+}
+
+/// {
+///   責務: [`UnimplementedMicrophone`: 実マイク実装が無い本番用のopener。常に開けない]
+///   フィールド: []
+///   補足: [有効化しても`live_score`は`unavailable`になり、再生は続く]
+/// }
+#[derive(Clone, Copy, Debug, Default)]
+pub struct UnimplementedMicrophone;
+
+impl MicrophoneOpener for UnimplementedMicrophone {
+    type Source = NoMicrophone;
+
+    /// {
+    ///   責務: [`open`: 未実装として失敗する]
+    ///   処理: [1: 診断を返す]
+    ///   引数: []
+    ///   戻り値: [`Result<NoMicrophone, String>`: 常にErr]
+    /// }
+    fn open(&self) -> Result<NoMicrophone, String> {
+        Err("real microphone capture is not implemented".to_owned())
+    }
+}
+
+/// {
+///   責務: [`OpenMicrophone`: 開いているmic源と持ち主のsession IDの組]
+///   フィールド: [0: session ID, 1: mic源]
+/// }
+type OpenMicrophone<S> = Option<(Uuid, Arc<S>)>;
+
+/// {
+///   責務: [`capture_scoring_provider`: mic源と譜面からcapture anchor付きの採点接続の作り手を組み立てる]
+///   処理: [
+///     1: 開始時はmicを開き、譜面・YIN・採点を作る(時計はanchor無しで、再生前の声は採点しない),
+///     2: 再生開始・seek・再開でclock世代を進め、`bind_unknown_capture_anchor`で現在のcapture位置と曲位置を結ぶ
+///   ]
+///   引数: [`notes`: 曲IDから譜面を読む関数, `microphone`: mic源のopener, `config`: workerの間隔]
+///   戻り値: [`Arc<dyn LiveScoringProvider>`]
+///   補足: [遅延は未測定のUnknownなので、結果は常に暫定になる]
+/// }
+pub fn capture_scoring_provider<M: MicrophoneOpener>(
+    notes: impl Fn(Uuid) -> Result<NotesDocument, String> + Send + Sync + 'static,
+    microphone: Arc<M>,
+    config: WorkerConfig,
+) -> Arc<dyn LiveScoringProvider> {
+    // 開いたmicは、時計を切り替える側からも参照するためsession IDと共に保持する。
+    let current: Arc<Mutex<OpenMicrophone<M::Source>>> = Arc::new(Mutex::new(None));
+    let opened = Arc::clone(&current);
+    Arc::new(WorkerLiveProvider::new(
+        move |snapshot: &SessionSnapshot| {
+            let document = notes(snapshot.song_id)?;
+            let estimator =
+                YinEstimator::new(YinConfig::default()).map_err(|error| format!("{error:?}"))?;
+            let clock = ClockSession::default();
+            let scoring = ScoringSession::new(
+                &document,
+                ScoringConfig::default(),
+                estimator.version(),
+                clock.epoch(),
+            )
+            .map_err(|error| format!("{error:?}"))?;
+            let source = Arc::new(microphone.open()?);
+            source.restart(clock.epoch())?;
+            *opened.lock().unwrap_or_else(PoisonError::into_inner) =
+                Some((snapshot.session_id, Arc::clone(&source)));
+            Ok(LiveParts {
+                scorer: LiveScorer::new(estimator, scoring),
+                source,
+                clock,
+            })
+        },
+        move |snapshot: &SessionSnapshot, previous: &ClockSession| {
+            let held = current.lock().unwrap_or_else(PoisonError::into_inner);
+            let source = held
+                .as_ref()
+                .filter(|(session, _)| *session == snapshot.session_id)
+                .map(|(_, source)| source)
+                .ok_or_else(|| "microphone is not open".to_owned())?;
+            let mut clock = previous.clone();
+            let epoch = clock.begin_new_epoch().map_err(|error| error.to_string())?;
+            let capture = source.restart(epoch)?;
+            bind_unknown_capture_anchor(&mut clock, capture, snapshot.position_song_sample)
+                .map_err(|error| error.to_string())?;
+            Ok(clock)
+        },
+        config,
+    ))
+}
+
+/// {
+///   責務: [`build_controller_with_scoring`: 本番の組み立てに、明示的に有効な時だけ採点を接続する]
+///   処理: [1: `build_controller`で組み立てる 2: 無効ならそのまま返す(micに触れない) 3: 有効ならライブラリの譜面とmicで採点を接続する]
+///   引数: [host, library, opener, `enabled`: 採点の有効化, `microphone`: mic源のopener]
+///   戻り値: [`KaraokeSessionController`]
+/// }
+#[must_use]
+pub fn build_controller_with_scoring<M: MicrophoneOpener>(
+    host: KaraokeSessionHost,
+    library: SongLibrary,
+    opener: Arc<dyn PlaybackDeviceOpener>,
+    enabled: bool,
+    microphone: Arc<M>,
+) -> KaraokeSessionController {
+    let controller = build_controller(host, library.clone(), opener);
+    if !enabled {
+        return controller;
+    }
+    controller.with_live_scoring(capture_scoring_provider(
+        move |song_id| {
+            library
+                .load(song_id)
+                .map(|bundle| bundle.notes)
+                .map_err(|error| error.to_string())
+        },
+        microphone,
+        WorkerConfig::default(),
+    ))
 }
 
 /// {

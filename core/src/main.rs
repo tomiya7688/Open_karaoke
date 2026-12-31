@@ -14,7 +14,10 @@ use open_karaoke_core::{
     audio_job::AudioImportConfig,
     ffmpeg_bundle::{MediaTools, verify_bundle},
     inference_policy::{WorkerPriority, parse_max_heavy_jobs},
-    karaoke_runtime::{CpalOutputOpener, DEFAULT_PUMP_INTERVAL, KaraokePump, build_controller},
+    karaoke_runtime::{
+        CpalOutputOpener, DEFAULT_PUMP_INTERVAL, KaraokePump, LIVE_SCORING_ENV,
+        UnimplementedMicrophone, build_controller_with_scoring, parse_live_scoring,
+    },
     runtime_layout::{RUNTIME_MANIFEST_FILE, RuntimeLayout, RuntimeManifest},
     song_library::SongLibrary,
 };
@@ -82,6 +85,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Err(std::env::VarError::NotPresent) => None,
         Err(error) => return Err(format!("OPEN_KARAOKE_MAX_HEAVY_JOBS: {error}").into()),
     };
+    let live_scoring = read_live_scoring_env()?;
     let library = SongLibrary::open(data.join("artifacts"), data.join("songs"))?;
     let service = AnalysisService::start(AnalysisConfig {
         python,
@@ -101,11 +105,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 掃除タスクはCoreの終了まで走らせる(ハンドルは保持しない)。
     drop(audio.spawn_import_sweeper(IMPORT_SWEEP_INTERVAL, IMPORT_RETENTION));
     let state = AppState::with_analysis(service.client()).with_core_instance_id(instance_id);
-    // 歌唱セッションの本番組み立て: 実ライブラリ + 既定の出力デバイス(選択UIは#110、マイク採点は実機ゲート後)。
-    let controller = Arc::new(build_controller(
+    // 歌唱セッションの本番組み立て: 実ライブラリ + 既定の出力デバイス(選択UIは#110)。
+    // 実マイク実装は実機ゲート後のため、採点を有効化しても現状は`unavailable`になる。
+    let controller = Arc::new(build_controller_with_scoring(
         state.karaoke_host(),
         library.clone(),
         Arc::new(CpalOutputOpener::new()),
+        live_scoring,
+        Arc::new(UnimplementedMicrophone),
     ));
     let pump = KaraokePump::spawn(Arc::clone(&controller), DEFAULT_PUMP_INTERVAL)?;
     let state = state
@@ -132,6 +139,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     service.shutdown().await;
     result?;
     Ok(())
+}
+
+/// {
+///   責務: [歌唱採点のオプトイン設定を環境変数から読む]
+///   処理: [1: 環境変数を読む 2: 未設定と0は無効、1は有効として解釈する 3: 不正な値・UTF-8でない値は起動時に拒否する]
+///   引数: [なし（環境変数 `OPEN_KARAOKE_LIVE_SCORING` を参照する）]
+///   戻り値: [`Result<bool, Box<dyn Error>>`: 有効ならtrue、不正な値はエラー]
+/// }
+///
+/// # Errors
+/// 0・1以外の値、またはUTF-8でない値の場合にエラーを返す。
+fn read_live_scoring_env() -> Result<bool, Box<dyn std::error::Error>> {
+    // 歌唱採点は明示的に有効化した時だけ接続する(未設定は無効)。
+    match std::env::var(LIVE_SCORING_ENV) {
+        Ok(text) => Ok(parse_live_scoring(Some(&text))?),
+        Err(std::env::VarError::NotPresent) => Ok(parse_live_scoring(None)?),
+        Err(error) => Err(format!("{LIVE_SCORING_ENV}: {error}").into()),
+    }
 }
 
 /// { 処理: 同梱配置（manifestあり）の場合だけ同梱FFmpegを検査し、失敗はstderrへ警告する。
