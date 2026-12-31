@@ -360,16 +360,22 @@ public sealed class PlaybackFollower : INotifyPropertyChanged
 
     /// {
     ///   責務: [ClearSession: セッションが無くなったことを表示する]
-    ///   処理: [1: 保持していた状態を捨てる(同じIDが戻っても新規扱い), 2: 新規の歌唱線等の破棄を通知する]
+    ///   処理: [
+    ///     1: セッション消失やCore切断からの復帰など状態が変わる時だけ操作の拒否理由を消す(セッション無しのままの取得では残す),
+    ///     2: 保持していた状態を捨てる(同じIDが戻っても新規扱い),
+    ///     3: 新規の歌唱線等の破棄を通知する
+    ///   ]
     ///   引数: []
     ///   戻り値: []
     /// }
     private void ClearSession()
     {
         var had = _session is not null;
+        // 一定間隔の取得が、直前に出した拒否理由を読めないうちに消さないようにする
+        if (had || _link != FollowerLink.NoSession) _notice = "";
         _session = null;
         _link = FollowerLink.NoSession;
-        _lostReason = _notice = "";
+        _lostReason = "";
         _karaoke.ObserveSession(null);
         Changed();
         if (had) EpochChanged?.Invoke(this, EventArgs.Empty);

@@ -57,13 +57,18 @@ internal static class PlaybackFollowerTests
         var result = await client.SendKaraokeCommandAsync(Session, seek);
         await client.SendKaraokeCommandAsync(Session, seek with { Command = new("pause") });
         Check(result.Disposition == "applied" && calls[0] == "GET /karaoke-sessions/current ", "Unexpected current request: " + calls[0]);
-        Check(calls[1].StartsWith($"POST /karaoke-sessions/{Session:D}/commands {{") && calls[1].Contains("\"expected_revision\":4") &&
-            calls[1].Contains("\"command\":{\"type\":\"seek\",\"song_sample\":48000}") && calls[1].Contains("\"core_instance_id\""),
-            "Unexpected seek request: " + calls[1]);
-        Check(calls[2].Contains("\"command\":{\"type\":\"pause\"}"), "A pause carried a position: " + calls[2]);
+        Check(calls[1] == $"GET /karaoke-sessions/{Session:D} ", "Unexpected live read request: " + calls[1]);
+        Check(calls[2].StartsWith($"POST /karaoke-sessions/{Session:D}/commands {{") && calls[2].Contains("\"expected_revision\":4") &&
+            calls[2].Contains("\"command\":{\"type\":\"seek\",\"song_sample\":48000}") && calls[2].Contains("\"core_instance_id\""),
+            "Unexpected seek request: " + calls[2]);
+        Check(calls[3].Contains("\"command\":{\"type\":\"pause\"}"), "A pause carried a position: " + calls[3]);
 
         using var none = SongTests.TestClient((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound)));
         Check(await none.GetCurrentKaraokeSessionAsync() is null, "404 was not shown as no session.");
+        using var gone = SongTests.TestClient((request, _) => Task.FromResult(request.RequestUri!.PathAndQuery == "/karaoke-sessions/current"
+            ? SongTests.Raw(body)
+            : new HttpResponseMessage(HttpStatusCode.NotFound)));
+        Check(await gone.GetCurrentKaraokeSessionAsync() is null, "A session that ended before the live read was not shown as no session.");
         using var broken = SongTests.TestClient((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.InternalServerError)));
         await Throws<CoreApiException>(() => broken.GetCurrentKaraokeSessionAsync());
         using var badState = SongTests.TestClient((_, _) => Task.FromResult(SongTests.Raw(body.Replace("\"playing\"", "\"warp\""))));
@@ -214,7 +219,7 @@ internal static class PlaybackFollowerTests
     ///     1: 取得失敗でCoreLostになり、再生中・操作可でなくなる,
     ///     2: 次の取得成功で復帰する,
     ///     3: interruptedは再生中と見せず位置も動かさない,
-    ///     4: 404(null)でセッション無しになる,
+    ///     4: 404(null)でセッション無しになり、その後の取得は拒否理由の表示を消さない,
     ///     5: Detachで未接続になり、再接続(新Core世代)では旧世代の状態を捨て、コマンドを自動で送らない
     ///   ]
     ///   引数: []
@@ -254,6 +259,11 @@ internal static class PlaybackFollowerTests
         api.Current = null;
         await follower.PollOnceAsync();
         Check(follower.Link == FollowerLink.NoSession && follower.Session is null && !follower.IsPlaying, "A vanished session was kept.");
+
+        // セッションが無いままの取得は状態の変化ではないため、操作の拒否理由を消さない。
+        await follower.PlayAsync();
+        await follower.PollOnceAsync();
+        Check(follower.Notice == "今は操作できません", "Polling without a session erased the refusal notice: " + follower.Notice);
 
         api.Current = Snap("playing", 5, 2, 2 * Second);
         await follower.PollOnceAsync();

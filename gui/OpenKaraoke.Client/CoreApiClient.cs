@@ -387,18 +387,34 @@ public sealed class CoreApiClient : ICoreApi, IDisposable
     }
 
     /// {
-    ///   責務: [GetCurrentKaraokeSessionAsync: 現行の歌唱セッションを取得する]
-    ///   処理: [1: GET karaoke-sessions/currentを送る, 2: 404はセッション無しとしてnullにする, 3: 契約の範囲を確認する]
+    ///   責務: [GetCurrentKaraokeSessionAsync: 現行の歌唱セッションを取得する(live_scoreを含む)]
+    ///   処理: [
+    ///     1: GET karaoke-sessions/currentでsession_idを得る(404はセッション無しとしてnull),
+    ///     2: GET karaoke-sessions/{id}を送る(live_scoreを含む応答。404は終了の競合としてnull),
+    ///     3: 応答の契約・セッションIDの一致・live_scoreの値を確認する
+    ///   ]
     ///   引数: [cancellationToken: 中断]
-    ///   戻り値: [状態。無ければnull]
+    ///   戻り値: [状態(live_scoreを含む)。無ければnull]
     ///   エラー: [InvalidDataException: 契約外の応答, CoreApiException: 404以外の失敗]
     /// }
     public async Task<KaraokeSessionSnapshot?> GetCurrentKaraokeSessionAsync(CancellationToken cancellationToken = default)
     {
+        KaraokeSessionSnapshot current;
         try
         {
-            return (await SendAsync<KaraokeSessionSnapshot>(HttpMethod.Get, CoreApiRules.CurrentSessionPath(), null, cancellationToken)
+            current = (await SendAsync<KaraokeSessionSnapshot>(HttpMethod.Get, CoreApiRules.CurrentSessionPath(), null, cancellationToken)
                 .ConfigureAwait(false)).Validate();
+        }
+        catch (CoreApiException error) when (error.StatusCode == HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+
+        try
+        {
+            var read = await SendAsync<KaraokeSessionSnapshot>(
+                HttpMethod.Get, CoreApiRules.KaraokeSessionPath(current.SessionId), null, cancellationToken).ConfigureAwait(false);
+            return CoreApiRules.ValidLiveSession(current.SessionId, read);
         }
         catch (CoreApiException error) when (error.StatusCode == HttpStatusCode.NotFound)
         {

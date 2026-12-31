@@ -175,6 +175,53 @@ internal static class CoreApiRules
     internal static string CurrentSessionPath() => "karaoke-sessions/current";
 
     /// {
+    ///   責務: [KaraokeSessionPath: 歌唱セッション1件の読み取りの相対パスを作る(live_scoreを含む応答)]
+    ///   処理: [1: 空のセッションIDを拒否する, 2: karaoke-sessions/{id}を返す]
+    ///   引数: [sessionId: 対象セッション]
+    ///   戻り値: [Core内の相対パス]
+    ///   エラー: [ArgumentException: 空のセッションID]
+    /// }
+    internal static string KaraokeSessionPath(Guid sessionId) =>
+        sessionId != Guid.Empty ? $"karaoke-sessions/{sessionId:D}" : throw new ArgumentException("Empty session ID.", nameof(sessionId));
+
+    /// {
+    ///   責務: [ValidLiveScore: live_scoreの値が契約どおりか確かめる(GUIは判定せず、値の範囲だけを見る)]
+    ///   処理: [
+    ///     1: 状態が既知の値か見る,
+    ///     2: 最新frameの結果と周波数が契約の範囲か見る,
+    ///     3: 採点結果の確定区分と集計の有無を見る
+    ///   ]
+    ///   引数: [score: Coreから読んだ音程・採点の現在値]
+    ///   戻り値: [なし]
+    ///   エラー: [InvalidDataException: 契約外の値]
+    /// }
+    internal static void ValidLiveScore(LiveScoreInfo score)
+    {
+        if (score.Status is not ("unavailable" or "active" or "finished") ||
+            (score.LatestFrame is { } frame &&
+             (frame.Outcome is not ("accepted" or "pre_roll" or "stale_epoch_dropped" or "outside_timeline") ||
+              (frame.F0Hz is { } hz && !double.IsFinite(hz)))) ||
+            (score.Result is { } result &&
+             (result.Finality is not ("provisional" or "final") || result.Result is null || result.Result.Aggregate is null)))
+            throw new InvalidDataException("Invalid Core live score.");
+    }
+
+    /// {
+    ///   責務: [ValidLiveSession: 読み取った歌唱セッションが要求したセッションのもので、契約どおりか確かめる]
+    ///   処理: [1: 状態の契約を見る, 2: セッションIDの一致を見る, 3: live_scoreがあれば契約を見る]
+    ///   引数: [sessionId: 要求したセッションID, read: GET karaoke-sessions/{id} の応答]
+    ///   戻り値: [検査済みの状態(live_scoreを含む)]
+    ///   エラー: [InvalidDataException: 契約外、または別セッションの応答]
+    /// }
+    internal static KaraokeSessionSnapshot ValidLiveSession(Guid sessionId, KaraokeSessionSnapshot read)
+    {
+        var validated = read.Validate();
+        if (validated.SessionId != sessionId) throw new InvalidDataException("Core returned another session.");
+        if (validated.LiveScore is { } score) ValidLiveScore(score);
+        return validated;
+    }
+
+    /// {
     ///   責務: [RequireSongId: 曲IDが空でないか確かめる]
     ///   処理: [1: 空のIDを拒否する]
     ///   引数: [songId: 曲ID]
