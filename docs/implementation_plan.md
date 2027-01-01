@@ -86,8 +86,9 @@ Issueのopen/closedと実装コードの存在が一致しないケースは
 | #18.6a Evaluator所有Coreのlifetime | P1 | #18.5 | [専用launcher](core_job_evaluator.md)でstdin bootstrap・ready/session照合・EOF終了と所有treeだけのcleanupを実装する |
 | #18.6b 単一Job runner | P1 | #18.6a | [一回の実行](core_job_evaluator.md)にpolling・通信待機を含むJob全体期限・終端と通信失敗の区別・必ずownerを閉じる契約を追加する |
 | #18.6c Job API benchmark集計/CLI | P1 | #18.6b | [複数trial・匿名集計JSON・CLI](core_job_evaluator.md)とdesktop-integrationのCI artifactを結合する。mock-v1の接続計測のみ |
+| #18.7 汎用の精度ゲート | P1 | #18.1 | [評価結果JSONの閾値・baseline回帰判定CLI](testing.md)を追加し、合成ピッチ評価を通常CIで判定してartifactへ保存する |
 
-#18.4のartifact運用は公開合成fixtureに限定する。他指標の回帰比較、Job API benchmarkの精度回帰ゲート、非公開実データのCI運用、実歌唱精度は後続とする。
+#18.4のartifact運用は公開合成fixtureに限定する。他指標のCI baseline化（判定の仕組みは#18.7）、Job API benchmarkの精度回帰ゲート、非公開実データのCI運用、実歌唱精度は後続とする。
 
 ### P2 — 通常優先：1.0.0の主要機能と品質・配布
 

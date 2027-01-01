@@ -1,0 +1,17 @@
+{
+  "format_version": 1,
+  "expect": {
+    "dataset": "generated-harmonic-tone-sweep-v1",
+    "external_recordings": false
+  },
+  "metrics": {
+    "ensemble.median_abs_cents": { "max": 5 },
+    "ensemble.gross_pitch_error_rate": { "max": 0.05 },
+    "ensemble.voiced_recall": { "min": 0.95 }
+  },
+  "regression": {
+    "ensemble.median_abs_cents": { "max_increase": 0.5 },
+    "ensemble.gross_pitch_error_rate": { "max_increase": 0 },
+    "ensemble.voiced_recall": { "max_decrease": 0 }
+  }
+}

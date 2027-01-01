@@ -103,6 +103,23 @@ GUIなしでのCI実行はJob APIまたは既存のEvaluator CLIによって可�
 
 合成歌詞CERの固定baseline比較と集計artifact保存は [#18.4のCI手順](lyric_ci.md) を参照する。実歌唱評価・Job API runnerの完了とは分ける。
 
+### 評価結果JSONの精度ゲート（#18.7）
+
+`python -m open_karaoke_analysis.threshold_gate result.json spec.json [--baseline baseline.json] [--output verdict.json]` は、任意の評価器が出力したJSONを閾値と baseline で判定します。指標はドット区切りの経路（例: `ensemble.median_abs_cents`、`aggregate.note.f1`）で指定するため、評価器の出力形式は変えずに接続できます。
+
+定義ファイルは次の項目を持ちます。
+
+| 項目 | 意味 |
+|---|---|
+| `format_version` | 1 のみ |
+| `expect` | 結果と baseline が一致すべき値（データ名・版など）。文字列・整数・真偽値を型も含めて比較します |
+| `metrics` | 経路ごとの絶対閾値 `{"max": x}` または `{"min": x}`（1件以上） |
+| `regression` | 任意。経路ごとの `{"max_increase": x}` または `{"max_decrease": x}`。`--baseline` と必ず組で指定します |
+
+終了コードは、0 が合格、1 が閾値外・回帰・値の欠落や非数（`unverified`）・`expect` の不一致、2 が入力や定義の不正です。入力は各1MiB以内で、重複キーは不可です。判定JSONは `format_version`、`kind: accuracy_gate`、`passed`、`metrics`、`failing`、`unverified`、`regressed`、`mismatched` を持ちます。
+
+通常CI（`ci.yml`）は、合成ピッチ評価の結果を [定義](../python/tests/fixtures/accuracy_gate_pitch.json) と [baseline](../python/tests/fixtures/accuracy_gate_pitch_baseline.json) で判定し、判定JSONを artifact に保存します。baseline と閾値の更新は、差分と理由をPRで確認して行います。自動上書きはしません。これは合成音の回帰防止であり、実歌唱の品質合格ではありません。実モデルを使う精度CIと実データの閾値校正（#42）は未実施です。
+
 ## 1.0.0 Release Evaluation（未完了）
 
 正式リリース前に以下を評価する:
