@@ -8,6 +8,7 @@ from uuid import uuid4
 
 import numpy as np
 import soundfile as sf
+from test_midi_import import off, on, smf, track
 from test_song import FixtureStage, context
 
 from open_karaoke_analysis.adapters import AdapterRegistry
@@ -25,12 +26,19 @@ def main():
     source = root / "import-tone.wav"
     mono = 0.2 * np.sin(2 * np.pi * 440 * np.arange(9600) / 48_000)
     sf.write(source, np.repeat(mono[:, None], 2, axis=1), 48_000, subtype="FLOAT")
+    # 参考譜面つきの公開結果もCoreのimport検査を通ることを確かめる(48 tick = 2400 sampleのA4)。
+    (root / "score.mid").write_bytes(smf([track([(0, on(0, 69)), (48, off(0, 69))])]))
     registry = AdapterRegistry(
         [FixtureStage(role, []) for role in ("stems", "lyrics", "alignment")]
         + [PitchAdapter(), VocalEventAdapter(), NotesAdapter()]
     )
     artifacts = SongAdapter(registry).analyze(
-        context(root, source), {"title": "合成・全曲登録", "analysis_version": 2}
+        context(root, source),
+        {
+            "title": "合成・全曲登録",
+            "analysis_version": 2,
+            "reference_score_artifact": "score.mid",
+        },
     )
     now = datetime.now(UTC).isoformat()
     job = {

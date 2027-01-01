@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from .adapters import AdapterRegistry, AnalysisContext, resolve_artifact, validate_adapter_options
 from .artifact_io import hash_file, read_json_object
 from .contracts import ModelInfo, Role, ServiceError
+from .midi_import import MidiImportOptions
 from .quality_report import (
     Attempt,
     BoundarySignal,
@@ -22,6 +23,12 @@ from .quality_report import (
     assess_signals,
     build_quality_report,
     report_to_json,
+)
+from .score_import import (
+    MAX_IMPORT_BYTES,
+    ImportedScore,
+    default_registry,
+    score_candidate_document,
 )
 
 RATE = 48_000
@@ -39,12 +46,35 @@ OUTPUTS = {
 }
 
 
+# 参考譜面の取込設定のうち利用者が指定できる項目。長さ・版・ID接頭辞はパイプラインが決める。
+REFERENCE_SCORE_OPTIONS = frozenset(
+    {
+        "track",
+        "channel",
+        "include_drum_channel",
+        "sustain",
+        "overlap",
+        "offset_samples",
+        "transpose_semitones",
+        "text_encoding",
+    }
+)
+
+
+# {
+#   "責務": "SongOptions: 全曲解析の利用者設定を厳密に検証する",
+#   "フィールド": ["title/artist/analysis_version: 曲の情報", "reference_lyrics_artifact: 参考歌詞",
+#     "reference_score_artifact/reference_score_options: 参考譜面(SMF)と取込設定",
+#     "models/stage_options: 段ごとのモデルと設定"]
+# }
 class SongOptions(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     title: str = Field(min_length=1, max_length=1024)
     artist: str | None = Field(default=None, max_length=1024)
     analysis_version: int = Field(default=1, ge=1, le=2_147_483_647)
     reference_lyrics_artifact: str | None = Field(default=None, min_length=1, max_length=1024)
+    reference_score_artifact: str | None = Field(default=None, min_length=1, max_length=1024)
+    reference_score_options: dict[str, Any] = Field(default_factory=dict)
     models: dict[Stage, str] = Field(default_factory=dict)
     stage_options: dict[Stage, dict[str, Any]] = Field(default_factory=dict)
 
@@ -121,6 +151,30 @@ def _digest(path: Path, context: AnalysisContext, limit: int = MAX_AUDIO_BYTES) 
         oversize_error=lambda: ServiceError(
             "song_size_limit", "Song artifact exceeds its size limit"
         ),
+    )
+
+
+def _reference_score(context: AnalysisContext, options: dict, duration: int) -> ImportedScore:
+    """
+    {
+      責務: [_reference_score: 利用者の参考譜面を一度だけ読み、推論前に取り込んで検証する],
+      処理: [1: 上限+1バイトまで読む, 2: 曲の長さと解析版を固定してImporterへ渡す],
+      引数: [context: 解析文脈, options: 検証済みの全曲設定, duration: 曲の長さ(sample)],
+      戻り値: [ImportedScore。壊れた譜面・曲より長い譜面はServiceError]
+    }
+    """
+    path = resolve_artifact(context.root, options["reference_score_artifact"], must_exist=True)
+    with path.open("rb") as stream:
+        # 上限超過はregistry側が拒否するため、1バイトだけ余分に読む。
+        data = stream.read(MAX_IMPORT_BYTES + 1)
+    return default_registry().import_score(
+        data,
+        {
+            **options["reference_score_options"],
+            "duration_samples": duration,
+            "analysis_version": options["analysis_version"],
+            "note_id_prefix": "reference",
+        },
     )
 
 
@@ -367,6 +421,15 @@ class SongAdapter:
             for name in values
         ):
             reason = "Pipeline-owned wiring cannot be overridden"
+        elif parsed["reference_score_options"] and parsed["reference_score_artifact"] is None:
+            reason = "Reference score options need a reference score"
+        elif not set(parsed["reference_score_options"]) <= REFERENCE_SCORE_OPTIONS:
+            reason = "Unsupported reference score option"
+        else:
+            try:
+                MidiImportOptions.model_validate(parsed["reference_score_options"])
+            except ValueError:
+                reason = "Invalid reference score option value"
         if reason is not None:
             # 利用者向けの文言は役割共通のまま、原因は例外連鎖に残す(変更前と同じ扱い)。
             raise ServiceError("invalid_options", message) from ValueError(reason)
@@ -396,7 +459,15 @@ class SongAdapter:
                 resolve_artifact(context.root, reference).read_text(encoding="utf-8-sig")
             except UnicodeError as error:
                 raise ServiceError("invalid_reference", "Reference lyrics must be UTF-8") from error
+        # 壊れた参考譜面はモデル推論を始める前に拒否する。
+        score = (
+            _reference_score(context, options, duration)
+            if options["reference_score_artifact"] is not None
+            else None
+        )
         prefix = {stage: f"{context.output_prefix}/stages/{stage}" for stage in STAGES}
+        # 参考譜面の候補文書はパイプライン所有のnotes段の領域へ置く。
+        score_candidates = f"{prefix['notes']}/reference_score.json" if score is not None else None
         vocals = f"{prefix['stems']}/vocals.wav"
         wiring = {
             "stems": {},
@@ -416,6 +487,8 @@ class SongAdapter:
                 "alignment_artifact": f"{prefix['alignment']}/alignment.json",
             },
         }
+        if score_candidates is not None:
+            wiring["notes"]["candidate_artifact"] = score_candidates
         prepared = {}
         for stage in STAGES:
             values = {**options["stage_options"].get(stage, {}), **wiring[stage]}
@@ -443,6 +516,18 @@ class SongAdapter:
                     (i + min(1.0, max(0.0, progress))) / 7, f"song.{s}.{name}"
                 ),
             )
+            if stage == "notes" and score is not None:
+                # 候補の音声同一性はstems段の後に確定するボーカルのhashへ結ぶ。
+                child.write_json(
+                    "reference_score.json",
+                    score_candidate_document(
+                        score, duration_samples=duration, input_sha256=vocal_hash
+                    ),
+                )
+                artifacts.append(score_candidates)
+                observed[score_candidates] = _digest(
+                    resolve_artifact(context.root, score_candidates), context
+                )
             try:
                 produced = selected[stage].analyze(child, prepared[stage])
             except ServiceError as error:
@@ -554,6 +639,14 @@ class SongAdapter:
                 for stage in stages
             ],
         }
+        if score is not None:
+            # 参考譜面が無い解析のfingerprintは変えないため、指定時だけ追加する。
+            identity["reference_score"] = {
+                "sha256": score.evidence_document["source_sha256"],
+                "importer": score.importer_id,
+                "options": options["reference_score_options"],
+                "role": "reference_hint",
+            }
         fingerprint = hashlib.sha256(
             json.dumps(identity, sort_keys=True, separators=(",", ":")).encode()
         ).hexdigest()

@@ -75,13 +75,11 @@ Notesロールでは、検証済みの上流成果物を使用し、原音源を
 候補生成側と最適化器・`notes.json`を疎結合にし、独立にライセンスを確認した外部の推定器を
 後から追加できる契約だけを定める。
 
-**現在の全曲解析との接続制約:** `NotesAdapter`単体は`candidate_artifact`を読めるが、
-全曲`SongAdapter`は自らが所有する配線を守るため、
-`stage_options.*_artifact`の上書きを拒否する。
-したがって、ユーザー指定のMIDIや外部音符候補は**既定の全曲Jobへまだ接続されていない**。
-セキュリティ上の配線検証を解除するのではなく、入力を検証してスナップショットへ固定する
-専用の経路が必要。[Issue #37](https://github.com/tomiya7688/Open_karaoke/issues/37)と
-[Close済みIssue監査](closed_issue_coverage.md)で追跡する。
+**全曲解析との接続:** 全曲`SongAdapter`は自らが所有する配線を守るため、
+`stage_options.*_artifact`の上書きを拒否します。ユーザー指定の譜面は、専用の入力
+`reference_score_artifact`で受け取り、検証してから音符段の外部候補にします。詳細は
+[MIDI import](midi_import.md#全曲解析の参考譜面)を参照してください。Basic Pitch等の任意の
+候補文書を全曲Jobへ渡す経路はまだありません。
 
 ## 音符境界と歌唱表現の正規化
 

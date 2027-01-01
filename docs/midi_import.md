@@ -13,7 +13,28 @@ Issue #37. 既存の譜面データ（Standard MIDI File）を採点用の正規
   外部依存を追加していない（THIRD_PARTY_NOTICESの追加なし）。
 - Tests: `python/tests/test_midi_import.py`（MIDI bytesをtest内で組み立てるhand-authored fixture）。
 
-現時点ではライブラリAPIであり、Core Job / GUIからの取込導線と `lyrics.json` 生成は後続。
+全曲解析（`analysis.song`）では、参考譜面を専用の入力として渡せます（下記）。Core / GUIから
+譜面ファイルを渡す導線と `lyrics.json` 生成は後続です。
+
+## 全曲解析の参考譜面
+
+`analysis.song` の設定で、利用者の譜面を音符推定の**外部候補（ヒント）**として渡します。
+
+- `reference_score_artifact`: artifact root内の譜面ファイル。形式はImporter Registryが判定します。
+- `reference_score_options`: `track`、`channel`、`include_drum_channel`、`sustain`、`overlap`、
+  `offset_samples`、`transpose_semitones`、`text_encoding` だけを指定できます。曲の長さ・解析版・
+  note IDはパイプラインが決めます。譜面なしでの指定、他の項目、範囲外の値は`invalid_options`です。
+- 取込はモデル推論の前に行います。壊れた譜面や曲より長い譜面はその場で失敗します。
+- 候補は `stages/notes/reference_score.json` に公開します。解析対象のボーカルSHA-256、曲の長さ、
+  譜面のSHA-256、取込evidence、`role: "reference_hint"` を持ちます。confidenceは固定0.7で、
+  校正値ではありません。`stage_options.*_artifact`の上書き拒否は変わりません。
+- 曲のevidenceの`reference_score`と`analysis_fingerprint`に、譜面のSHA-256・Importer・設定・役割を
+  含めます。未指定の解析のfingerprintは変わりません。
+- 参考譜面は正解譜面として扱いません。`notes.json`はF0とvocal eventの解析結果を基に作り、譜面は
+  音高の仮説と境界の手掛かりに使います。有声でない区間には譜面だけから音符を作りません。
+
+譜面をそのまま採点の正解にする方式は採っていません。原曲と違うキー・長さ・版の譜面を、
+確認なしに正解へしないためです。
 
 ## 対応範囲と上限
 
@@ -99,5 +120,5 @@ Issue #37. 既存の譜面データ（Standard MIDI File）を採点用の正規
 
 ## 検証範囲
 
-hand-authored fixtureによる変換規則の回帰のみ。市販・実在のカラオケMIDI corpusでの
+hand-authored fixtureによる変換規則と参考譜面の配線の回帰のみ。参考譜面が音符推定の精度を上げるかはUnverified。市販・実在のカラオケMIDI corpusでの
 track選択精度・歌詞文字コードの実態はUnverified。
