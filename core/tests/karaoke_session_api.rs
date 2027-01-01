@@ -537,6 +537,46 @@ async fn both_resume_positions_prefer_last_event_id() {
     assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
 }
 
+/// {
+///   責務: [`Last-Event-ID`が有効な時は`?after=`の値を読まないことを固定する(不正な`?after=`でも400にしない)]
+///   処理: [1: `play`で3件のeventを作る, 2: `?after=abc`と`Last-Event-ID: 2`で3番目のeventから再開する, 3: `?after=abc`だけは400になる]
+///   引数: [なし(テスト内でfixtureを作る)]
+///   戻り値: [なし(assertで検証する)]
+/// }
+#[tokio::test]
+async fn a_valid_last_event_id_ignores_an_unreadable_after() {
+    let f = fixture();
+    // preparing(1) ready(2) playing(3)
+    send(
+        &f,
+        json!({"type": "play"}),
+        Uuid::new_v4(),
+        revision(&f).await,
+    )
+    .await;
+
+    let response = f
+        .router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/karaoke-sessions/{}/events?after=abc", f.session))
+                .header("x-open-karaoke-api-version", "1")
+                .header("last-event-id", "2")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut stream = response.into_body().into_data_stream();
+    assert_eq!(read_events(&mut stream, 1).await[0].1["event_seq"], 3);
+    drop(stream);
+
+    let bad = open_events(&f.router, f.session, "?after=abc").await;
+    assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+}
+
 /// T7: 再接続。`after`/`Last-Event-ID`は続きから送り、ログから落ちた位置はgapとsnapshotで復旧させる。
 #[tokio::test]
 async fn t7_reconnect_resumes_or_reports_a_gap() {

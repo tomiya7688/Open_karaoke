@@ -115,7 +115,8 @@ seekは `s < duration_samples` のみ（`out_of_range`）。内部イベント: 
 #### 変更内容（実装済み）
 
 - `events`の判定順を、`Last-Event-ID`、`?after=`の順に入れ替えました。
-- 宣言コメントと、両方を指定した場合（値が異なる場合と、ヘッダーが不正な場合）のテストを追加しました。
+- `Last-Event-ID`が有る時は`?after=`を解析しません（`?after=abc`でも400にしない）。`?after=`は`Last-Event-ID`が無い時だけ読み、不正値は400 `invalid_after`です。
+- 宣言コメントと、両方を指定した場合（値が異なる場合と、ヘッダーが不正な場合、`?after=`が不正な場合）のテストを追加しました（`both_resume_positions_prefer_last_event_id`、`a_valid_last_event_id_ignores_an_unreadable_after`）。
 
 ### 107.2 受入条件の照合（テスト名 = `core/tests/karaoke_session_api.rs`）
 | # | 条件 | テスト |
