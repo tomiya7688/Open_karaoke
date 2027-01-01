@@ -1,6 +1,7 @@
 import importlib.util
 import re
 import sys
+import tomllib
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -302,3 +303,23 @@ def test_local_scripts_upgrade_and_verify_before_every_package_install():
         installs = [i for i, line in enumerate(lines) if "pip install" in line and i != upgrade]
         assert installs, name
         assert upgrade < verify < min(installs), name
+
+
+def test_pyproject_certifi_floor_matches_the_required_minimum():
+    """
+    {
+      責務: [test_pyproject_certifi_floor_matches_the_required_minimum:
+             pyprojectのcertifi下限が検査の最小版とずれないことを確かめる],
+      処理: [
+        1: REQUIRED_MINIMUMSのcertifiをドット区切りの版へ変換する,
+        2: pyproject.tomlの依存にその下限だけが宣言されていることを確認する
+      ],
+      引数: [],
+      戻り値: [なし]
+    }
+    """
+    with (REPO / "python" / "pyproject.toml").open("rb") as stream:
+        dependencies = tomllib.load(stream)["project"]["dependencies"]
+    minimum = ".".join(str(part) for part in trust.REQUIRED_MINIMUMS["certifi"])
+    declared = [item for item in dependencies if re.match(r"certifi\b", item)]
+    assert declared == [f"certifi>={minimum}"]
