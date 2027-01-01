@@ -29,6 +29,8 @@ pub struct AnalysisConfig {
     pub startup_timeout: Duration,
     /// Python worker子プロセスのOS優先度(Issue #43 43.3)。既定は`Inherit`。
     pub worker_priority: crate::inference_policy::WorkerPriority,
+    /// Python worker子プロセスのスレッド数上限(Issue #43 43.3)。`None`は現行挙動(環境変数を渡さない)。
+    pub worker_threads: Option<std::num::NonZeroUsize>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -359,6 +361,21 @@ fn apply_worker_priority(command: &mut Command, priority: crate::inference_polic
     }
 }
 
+/// {
+///   責務: [`apply_worker_threads`: worker子プロセスへスレッド数上限を環境変数で渡す]
+///   処理: [1: 未設定なら何もしない, 2: 設定があれば`WORKER_THREAD_ENV_VARS`の各変数へ同じ値を設定]
+///   引数: [command: 起動前のコマンド, threads: スレッド数上限(Noneは未設定)]
+///   戻り値: []
+///   副作用: [commandの環境変数を変更する]
+/// }
+fn apply_worker_threads(command: &mut Command, threads: Option<std::num::NonZeroUsize>) {
+    if let Some(threads) = threads {
+        for name in crate::inference_policy::WORKER_THREAD_ENV_VARS {
+            command.env(name, threads.to_string());
+        }
+    }
+}
+
 async fn launch(config: &AnalysisConfig, http: &Client) -> Result<Running, String> {
     let runtime = config.artifact_root.join(".runtime");
     fs::create_dir_all(&runtime)
@@ -381,6 +398,7 @@ async fn launch(config: &AnalysisConfig, http: &Client) -> Result<Running, Strin
         command
     };
     apply_worker_priority(&mut command, config.worker_priority);
+    apply_worker_threads(&mut command, config.worker_threads);
     let mut child = command
         .args(["-m", "open_karaoke_analysis", "--artifact-root"])
         .arg(&config.artifact_root)
@@ -541,7 +559,7 @@ mod chain_tests;
 
 #[cfg(test)]
 mod tests {
-    use super::venv_base_interpreter;
+    use super::{Command, venv_base_interpreter};
     use std::fs;
 
     fn venv(cfg: Option<&str>) -> (tempfile::TempDir, std::path::PathBuf) {
@@ -591,5 +609,30 @@ mod tests {
         let (root, _python) = venv(Some("home = x\n"));
         let elsewhere = root.path().join("venv").join("bin").join("python.exe");
         assert_eq!(venv_base_interpreter(&elsewhere), None, "not Scripts");
+    }
+
+    /// {
+    ///   責務: [`worker_threads_env_is_set_only_when_configured`: スレッド数上限が設定時だけ全変数へ渡ることを検証する]
+    ///   処理: [1: Noneでは環境変数を設定しない, 2: Someでは全変数へ同じ値を設定する]
+    ///   引数: []
+    ///   戻り値: []
+    /// }
+    #[test]
+    fn worker_threads_env_is_set_only_when_configured() {
+        use std::ffi::OsStr;
+        let mut unset = Command::new("python3");
+        super::apply_worker_threads(&mut unset, None);
+        assert_eq!(unset.as_std().get_envs().count(), 0);
+
+        let mut set = Command::new("python3");
+        super::apply_worker_threads(&mut set, std::num::NonZeroUsize::new(3));
+        for name in crate::inference_policy::WORKER_THREAD_ENV_VARS {
+            let value = set
+                .as_std()
+                .get_envs()
+                .find(|(key, _)| *key == OsStr::new(name))
+                .and_then(|(_, value)| value);
+            assert_eq!(value, Some(OsStr::new("3")), "{name}");
+        }
     }
 }

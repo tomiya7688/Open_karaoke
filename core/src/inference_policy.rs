@@ -114,13 +114,50 @@ pub fn parse_max_heavy_jobs(text: &str) -> Result<Option<NonZeroUsize>, String> 
 ///   処理: [1: 論理CPU数から音声用の予約数を引く, 2: 予約後に残らない場合も推論が進むよう1を下限にする]
 ///   引数: [`logical_cpus`: 論理CPU数]
 ///   戻り値: [`NonZeroUsize`: 推論に使うスレッド数の上限]
-///   補足: [純粋関数で、現時点ではworkerへ適用しない]
+///   補足: [純粋関数。`parse_offline_threads`のautoが使う。既定では適用されず、`OPEN_KARAOKE_OFFLINE_THREADS`設定時だけworkerへ渡す]
 /// }
 #[must_use]
 pub fn offline_inference_thread_limit(logical_cpus: NonZeroUsize) -> NonZeroUsize {
     NonZeroUsize::new(logical_cpus.get().saturating_sub(REALTIME_RESERVED_CPUS))
         .unwrap_or(NonZeroUsize::MIN)
 }
+
+/// {
+///   責務: [`parse_offline_threads`: オフライン推論のスレッド数設定を解釈する。autoは予約後の上限を使う]
+///   処理: [1: auto(大小・空白無視)は`offline_inference_thread_limit`の値, 2: 1以上かつ論理CPU数以下の整数を受理, 3: 0・負数・論理CPU超過・非数値は拒否]
+///   引数: [text: 設定値, `logical_cpus`: 論理CPU数]
+///   戻り値: [`Result<NonZeroUsize, String>`: 推論に渡すスレッド数]
+/// }
+///
+/// # Errors
+/// 取り得る値以外のとき、受理できる値を示すエラーを返す。
+pub fn parse_offline_threads(
+    text: &str,
+    logical_cpus: NonZeroUsize,
+) -> Result<NonZeroUsize, String> {
+    let text = text.trim();
+    if text.eq_ignore_ascii_case("auto") {
+        return Ok(offline_inference_thread_limit(logical_cpus));
+    }
+    match text.parse::<NonZeroUsize>() {
+        Ok(threads) if threads <= logical_cpus => Ok(threads),
+        _ => Err(format!(
+            "offline_threads must be auto or an integer from 1 to {} (got {text:?})",
+            logical_cpus.get()
+        )),
+    }
+}
+
+/// {
+///   責務: [`WORKER_THREAD_ENV_VARS`: worker子プロセスへスレッド数を渡す環境変数名の一覧]
+///   フィールド: [OpenMP・MKL・OpenBLAS・NumExprの各スレッド数変数]
+/// }
+pub const WORKER_THREAD_ENV_VARS: [&str; 4] = [
+    "OMP_NUM_THREADS",
+    "MKL_NUM_THREADS",
+    "OPENBLAS_NUM_THREADS",
+    "NUMEXPR_NUM_THREADS",
+];
 
 #[cfg(test)]
 mod tests {
@@ -219,6 +256,27 @@ mod tests {
         ] {
             let cpus = NonZeroUsize::new(cpus).expect("nonzero");
             assert_eq!(offline_inference_thread_limit(cpus).get(), expected);
+        }
+    }
+
+    /// {
+    ///   責務: [`offline_threads_parses_auto_and_bounded_integers`: auto・論理CPU以内の整数の受理と範囲外の拒否を検証する]
+    ///   処理: [1: autoは予約後の上限を返す, 2: 1以上・論理CPU以下の整数を受理, 3: 0・負数・論理CPU超過・非数値を拒否]
+    ///   引数: []
+    ///   戻り値: []
+    /// }
+    #[test]
+    fn offline_threads_parses_auto_and_bounded_integers() {
+        let cpus = NonZeroUsize::new(8).expect("nonzero");
+        let seven = NonZeroUsize::new(7).expect("nonzero");
+        let three = NonZeroUsize::new(3).expect("nonzero");
+        let eight = NonZeroUsize::new(8).expect("nonzero");
+        assert_eq!(parse_offline_threads("auto", cpus), Ok(seven));
+        assert_eq!(parse_offline_threads(" AUTO ", cpus), Ok(seven));
+        assert_eq!(parse_offline_threads("3", cpus), Ok(three));
+        assert_eq!(parse_offline_threads("8", cpus), Ok(eight));
+        for bad in ["0", "-1", "", "9", "two", "1.5"] {
+            assert!(parse_offline_threads(bad, cpus).is_err(), "{bad}");
         }
     }
 }

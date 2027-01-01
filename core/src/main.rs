@@ -13,7 +13,7 @@ use open_karaoke_core::{
     analysis_service::{AnalysisConfig, AnalysisService},
     audio_job::AudioImportConfig,
     ffmpeg_bundle::{MediaTools, verify_bundle},
-    inference_policy::{WorkerPriority, parse_max_heavy_jobs},
+    inference_policy::{WorkerPriority, parse_max_heavy_jobs, parse_offline_threads},
     karaoke_runtime::{
         CpalOutputOpener, DEFAULT_PUMP_INTERVAL, KaraokePump, LIVE_SCORING_ENV,
         UnimplementedMicrophone, build_controller_with_scoring, parse_live_scoring,
@@ -23,6 +23,25 @@ use open_karaoke_core::{
 };
 use session::CoreSession;
 use tokio::{net::TcpListener, sync::oneshot};
+
+/// {
+///   責務: [`read_offline_threads_env`: 環境変数からworkerのスレッド数上限を読む(未設定は現行挙動)]
+///   処理: [1: 未設定はNone, 2: 設定時は論理CPU数を基準に解釈, 3: 範囲外・非UTF-8・CPU数取得失敗は起動を拒否]
+///   引数: []
+///   戻り値: [`Result<Option<NonZeroUsize>, Box<dyn std::error::Error>>`: Noneは未設定]
+/// }
+fn read_offline_threads_env() -> Result<Option<std::num::NonZeroUsize>, Box<dyn std::error::Error>>
+{
+    match std::env::var("OPEN_KARAOKE_OFFLINE_THREADS") {
+        Ok(text) => {
+            let cpus = std::thread::available_parallelism()
+                .map_err(|error| format!("OPEN_KARAOKE_OFFLINE_THREADS: {error}"))?;
+            Ok(Some(parse_offline_threads(&text, cpus)?))
+        }
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(error) => Err(format!("OPEN_KARAOKE_OFFLINE_THREADS: {error}").into()),
+    }
+}
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -80,6 +99,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(warning) = warning {
         eprintln!("warning: {warning}");
     }
+    let worker_threads = read_offline_threads_env()?;
     let max_heavy_jobs = match std::env::var("OPEN_KARAOKE_MAX_HEAVY_JOBS") {
         Ok(text) => parse_max_heavy_jobs(&text)?,
         Err(std::env::VarError::NotPresent) => None,
@@ -92,6 +112,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         artifact_root: data.join("artifacts"),
         startup_timeout: Duration::from_secs(30),
         worker_priority,
+        worker_threads,
     })
     .await
     .map_err(std::io::Error::other)?;
