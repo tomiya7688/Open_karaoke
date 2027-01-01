@@ -41,7 +41,7 @@
 | #107 歌唱Session | 107.1〜107.4実装（状態機械・transport API・Controller・clock quality接続、合成テストのみ）。実device/SongLibrary組成・C# clientは未 | [#107設計](issue-107-karaoke-session.md)、[karaoke session design](../karaoke_session_design.md)| #12 #13 #14 #40 #41 | 実SongLibrary/実device lease/worker組成（#12/#13依存） |
 | #108 品質/再解析 | 108.1〜108.4実装（レポート型・song接続・RepairPlanner/Executor）、108.5はCore転送のみ。GUI・実Adapter接続・校正は未 | [#108設計](issue-108-quality-report.md)、[quality and ux design](../quality_and_ux_design.md) | #36 #42 | 108.2（service/song接続と`quality_report.json`公開） |
 | #109 実効モデル固定 | 109.1〜109.4 実装（Python側・Core転送・GUI表示・fail closed比較と weight digest 記録）。数値・精度は未主張 | [quality and ux design](../quality_and_ux_design.md) | #17 #36 #41 | 同上 |
-| #110 初回UX | 設計書統合済み・実装は後続 | [quality and ux design](../quality_and_ux_design.md) | #12 #13 #16 #17 #39 #40 #41 #43 | 同上 |
+| #110 初回UX | 設計（準備状態・画面遷移・失敗時の案内）を[#110設計](issue-110-device-readiness.md)に整理。実装・実機確認は後続 | [#110設計](issue-110-device-readiness.md)、[quality and ux design](../quality_and_ux_design.md) | #12 #13 #16 #17 #39 #40 #41 #43 | 同上 |
 | GPU優先推論 | 実装済み（device=auto・OOMフォールバック。torchモックのみ・このブランチで実機GPU未確認） | [GPU優先推論](gpu-first-inference.md) | #6 #7 #8 | 実機GPUでの精度・VRAM測定 |
 | #58 PR整理 / #66 Python CA / #67 署名 | 運用・セキュリティ | [Development](../development.md#python-trust-tooling-66) | - | 設計書不要（コード設計を伴わない） |
 
