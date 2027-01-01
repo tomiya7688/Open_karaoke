@@ -71,7 +71,8 @@ def test_reference_score_reaches_notes_stage_as_hint(tmp_path, source):  # noqa:
     ] == [(0, 2400, 67)]
     notes = next(a for a in artifacts if a.endswith("/stages/notes/note_evidence.json"))
     evidence = json.loads((tmp_path / notes).read_text(encoding="utf-8"))
-    assert evidence["source_models"]["external_candidates"]["id"] == "reference-score-smf-importer-v1"
+    provider = evidence["source_models"]["external_candidates"]["id"]
+    assert provider == "reference-score-smf-importer-v1"
     assert evidence["source_artifacts"]["external_candidates"] == document
     doc = result(tmp_path, artifacts)
     provenance = doc["bundle"]["evidence"]["items"][0]["evidence"]
