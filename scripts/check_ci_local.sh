@@ -8,6 +8,10 @@
 #       検査されなくなる(=指摘を見逃す)のを避けるため。
 set -u
 cd "$(git rev-parse --show-toplevel)"
+# このスクリプトが置かれた checkout のルート(worktree ごとに異なる)。
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# editable install(共有checkout)より先に、実行中のcheckoutの python/src を読ませる。既存のPYTHONPATHは後ろに連結する。
+export PYTHONPATH="$ROOT/python/src${PYTHONPATH:+:$PYTHONPATH}"
 BASE=origin/main
 ALL=0
 while [ $# -gt 0 ]; do
