@@ -9,6 +9,8 @@ from typing import Any, Protocol
 from .contracts import ServiceError
 
 MAX_IMPORT_BYTES = 16 * 1024 * 1024
+# 利用者の参考譜面を候補にするときの固定の重み。校正値ではなくヒントとしての強さ。
+REFERENCE_CANDIDATE_CONFIDENCE = 0.7
 
 
 @dataclass(frozen=True)
@@ -27,6 +29,40 @@ class ImportedScore:
     importer_id: str
     notes_document: dict[str, Any]
     evidence_document: dict[str, Any]
+
+
+def score_candidate_document(
+    imported: ImportedScore, *, duration_samples: int, input_sha256: str
+) -> dict[str, Any]:
+    """
+    {
+      責務: [score_candidate_document: 取込済み譜面を音符推定の外部候補文書へ変換する],
+      処理: [1: 各noteを固定confidenceの候補へ写す, 2: 形式と解析対象音声の同一性を記録する],
+      引数: [imported: 取込結果, duration_samples: 曲の長さ, input_sha256: 解析対象音声のSHA-256],
+      戻り値: ["candidate_artifact形式の文書。roleはreference_hintで、正解譜面ではない"]
+    }
+    """
+    evidence = imported.evidence_document
+    return {
+        "format_version": 1,
+        "sample_rate": 48_000,
+        "duration_samples": duration_samples,
+        "input_sha256": input_sha256,
+        "provider": {"id": f"reference-score-{imported.importer_id}", "version": "1"},
+        "role": "reference_hint",
+        "score_sha256": evidence["source_sha256"],
+        "import_evidence": evidence,
+        "candidates": [
+            {
+                "id": note["id"],
+                "start_sample": note["start_sample"],
+                "end_sample": note["end_sample"],
+                "midi_note": note["midi_note"],
+                "confidence": REFERENCE_CANDIDATE_CONFIDENCE,
+            }
+            for note in imported.notes_document["notes"]
+        ],
+    }
 
 
 class ScoreImporter(Protocol):
