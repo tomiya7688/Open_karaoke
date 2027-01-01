@@ -116,6 +116,17 @@ not certifi, so the OS certificate update state must be checked separately. Whet
 affected certificate chain is still trusted has to be confirmed against the real CA bundle in
 use; passing this check only proves the minimum versions and shows which bundle is read.
 
+再確認の記録（2027-01-01、Linux のクラウド環境。利用者の環境と GitHub Actions の実行機は対象外）:
+
+- PyPI の JSON API で、yanked を除く最新の正式版が pip 26.3.1 / certifi 2026.11.20 / uv 0.14.0 / sigstore 4.6.0 であり、上の最小版と一致することを確認した。
+- 新規 venv（Python 3.13.18）を更新すると `check_python_trust.py` は終了コード 0 になる。pip 26.3.1、certifi 2026.11.20、uv と sigstore は未導入で、参照する CA bundle は venv 内の `certifi/cacert.pem`（113 証明書）。
+- 同じ環境のシステム Python は pip 24.0（`/usr/lib/python3/dist-packages`）のため、検査は終了コード 1 になる。OS 管理の pip は更新していない。
+- この環境の `PATH` には単体バイナリの uv 0.11.32（`/root/.local/bin/uv`、最小版未満）がある。リポジトリの workflow とスクリプトは uv を呼ばない。`check_python_trust.py` は Python パッケージの情報だけを読むため、単体バイナリは検出せず `not installed` と表示する。uv を使う場合は `uv --version` を別に確認する。この uv は更新していない。
+- pip 26.3.1 が内蔵する certifi は 2026.10.23（118 証明書）で、環境の certifi とは別である。
+- `build==1.3.0`（`distribution.yml`）の分離環境は、外側の pip が 22.3 以上なら pip を同梱せず、更新済みの外側の pip を使う（`build/env.py` の実装を確認）。
+- CA bundle 内の emSign / eMudhra の root: certifi 2026.11.20 には `emSign Root CA - G1` がある。この環境の OS の bundle（Ubuntu の `ca-certificates` 20260816ubuntu0.24.04.2）には、該当する commonName が無かった。
+- Unverified: 問題の対象となる証明書チェーンが Issue に特定されていないため、「信頼されないこと」は確認していない。root の有無は信頼可否の証拠にしない。
+
 ## Distribution provenance and verification (#67)
 
 Inventory (2026-11-02): the repository has **no GitHub Release and no published installer**.
