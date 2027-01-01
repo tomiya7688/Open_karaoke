@@ -535,6 +535,7 @@ async fn missing_python_has_actionable_error() {
         artifact_root: root.path().join("artifacts"),
         startup_timeout: Duration::from_secs(1),
         worker_priority: open_karaoke_core::inference_policy::WorkerPriority::Inherit,
+        worker_threads: None,
     })
     .await;
     assert!(result.err().unwrap().contains("analysis_spawn"));
@@ -574,6 +575,7 @@ async fn python_startup_mock_cancel_crash_recovery_shutdown() {
         artifact_root: root.path().join("artifacts"),
         startup_timeout: Duration::from_secs(30),
         worker_priority: open_karaoke_core::inference_policy::WorkerPriority::Inherit,
+        worker_threads: None,
     })
     .await
     .unwrap();
@@ -699,6 +701,7 @@ async fn windows_venv_redirector_python_completes_a_job() {
         artifact_root: root.path().join("artifacts"),
         startup_timeout: Duration::from_secs(30),
         worker_priority: open_karaoke_core::inference_policy::WorkerPriority::Inherit,
+        worker_threads: None,
     })
     .await
     .unwrap();
@@ -813,6 +816,7 @@ async fn python_heavy_job_defers_while_playing_and_worker_crash_keeps_playback()
         artifact_root: root.path().join("artifacts"),
         startup_timeout: Duration::from_secs(30),
         worker_priority: open_karaoke_core::inference_policy::WorkerPriority::Inherit,
+        worker_threads: None,
     })
     .await
     .unwrap();

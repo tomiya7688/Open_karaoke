@@ -191,6 +191,9 @@ formatting and Clippy findings are corrected rather than suppressing the lint ga
   `OPEN_KARAOKE_WORKER_PRIORITY` (`inherit`/`below_normal`/`idle`) sets the Python worker priority
   class at spawn on Windows only (other platforms warn and use `inherit`). Invalid values stop Core
   at startup. Effect on underruns is Unverified until 43.5/H real-device comparison.
+  `OPEN_KARAOKE_OFFLINE_THREADS` (unset = current behaviour; `auto` = logical CPUs minus 1, or an integer
+  from 1 to the logical CPU count) sets `OMP_NUM_THREADS`, `MKL_NUM_THREADS`, `OPENBLAS_NUM_THREADS` and
+  `NUMEXPR_NUM_THREADS` on the worker. Out-of-range values stop Core at startup. Effect is Unverified.
 - Job failure, cancellation and worker crash never change the karaoke session; the Job table and
   the session are independent. Core only reads the session state (read-only).
 - CI proves this contract only (`core` unit tests, `job_api` tests). Real-device underrun and

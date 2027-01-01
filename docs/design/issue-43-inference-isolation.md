@@ -41,11 +41,11 @@ Whisper/Stem等の重い推論が走っていても、再生・マイクモニ�
 | `max_concurrent_heavy_jobs` | 1以上の整数 または 無制限 | 無制限（現状と同じ） | 機構実装済み（環境変数`OPEN_KARAOKE_MAX_HEAVY_JOBS`、`unlimited`または1以上の整数）。効果は未測定 |
 | `worker_priority` | `inherit` / `below_normal` / `idle` | `inherit`（現状と同じ） | 機構実装済み（環境変数`OPEN_KARAOKE_WORKER_PRIORITY`、Windowsはpriority classを起動時に付与）。効果は未測定 |
 
-- 範囲外の値は起動時に拒否する（暗黙に丸めない）。`worker_priority`はWindows以外で`inherit`のみ有効とし、他値は警告して`inherit`扱い。
+- 範囲外の値は起動時に拒否する（暗黙に丸めない）。`OPEN_KARAOKE_OFFLINE_THREADS`は未設定=現行、`auto`または論理CPU数以下の正の整数（43.3の追加設定、既定は変えない）。`worker_priority`はWindows以外で`inherit`のみ有効とし、他値は警告して`inherit`扱い。
 - 既定値を`inherit`/無制限以外へ変える条件は、[inference_isolation.md](../../release_evaluation/procedures/inference_isolation.md)のHで基準より改善が実測されること。実測前に既定を変えない。
 - 適用位置は`analysis_service.rs`のworker起動（優先度）とJob開始判定（同時数）。audio callbackからは参照しない。
 
-**スレッド数上限(関数のみ)**: `inference_policy::offline_inference_thread_limit(論理CPU数)` は `max(1, 論理CPU数 - 1)` を返します。リアルタイム音声用に論理CPU1個分を残す暫定値で、CPUの固定(affinity)はしません。workerへは未適用で実行は変わらず、効果はUnverifiedです。
+**スレッド数上限(opt-in)**: `inference_policy::offline_inference_thread_limit(論理CPU数)` は `max(1, 論理CPU数 - 1)` を返します。リアルタイム音声用に論理CPU1個分を残す暫定値で、CPUの固定(affinity)はしません。環境変数 `OPEN_KARAOKE_OFFLINE_THREADS` が未設定なら従来どおり何も渡しません。`auto` はこの値、1以上・論理CPU数以下の整数はその値を、Python workerへ `OMP_NUM_THREADS` ・`MKL_NUM_THREADS`・`OPENBLAS_NUM_THREADS`・`NUMEXPR_NUM_THREADS` として渡します（`parse_offline_threads`、起動時に範囲外を拒否）。効果はUnverifiedです。
 
 **エラー**: 待機中Jobのキャンセル/タイムアウトは既存のcancelled/failed遷移を使う。待機は無期限にしない（上限時間は未決）。
 **スレッド**: ポリシー判定はJob作成/開始時にCoreのasync側で行う。callbackから参照しない。
