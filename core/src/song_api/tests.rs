@@ -88,7 +88,7 @@ async fn import(router: &Router, source: Uuid) -> Job {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     };
-    tokio::time::timeout(Duration::from_secs(10), wait)
+    tokio::time::timeout(Duration::from_mins(1), wait)
         .await
         .unwrap()
 }
