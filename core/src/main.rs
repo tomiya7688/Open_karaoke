@@ -43,6 +43,28 @@ fn read_offline_threads_env() -> Result<Option<std::num::NonZeroUsize>, Box<dyn 
     }
 }
 
+/// {
+///   責務: [workerのスレッド数上限と重い推論ジョブの同時数上限を環境変数から読む]
+///   処理: [1: `OPEN_KARAOKE_OFFLINE_THREADS`を読む 2: `OPEN_KARAOKE_MAX_HEAVY_JOBS`を読む 3: 未設定はNone、不正値・UTF-8でない値は起動を拒否する]
+///   引数: []
+///   戻り値: [`Result<(Option<NonZeroUsize>, Option<NonZeroUsize>), Box<dyn std::error::Error>>`: 1つ目がスレッド上限、2つ目が重いジョブ上限。Noneは未設定または無制限]
+/// }
+fn read_worker_limits_env() -> Result<
+    (
+        Option<std::num::NonZeroUsize>,
+        Option<std::num::NonZeroUsize>,
+    ),
+    Box<dyn std::error::Error>,
+> {
+    let worker_threads = read_offline_threads_env()?;
+    let max_heavy_jobs = match std::env::var("OPEN_KARAOKE_MAX_HEAVY_JOBS") {
+        Ok(text) => parse_max_heavy_jobs(&text)?,
+        Err(std::env::VarError::NotPresent) => None,
+        Err(error) => return Err(format!("OPEN_KARAOKE_MAX_HEAVY_JOBS: {error}").into()),
+    };
+    Ok((worker_threads, max_heavy_jobs))
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Bootstrap before opening a socket or starting Python. Refuse an interactive
@@ -99,12 +121,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(warning) = warning {
         eprintln!("warning: {warning}");
     }
-    let worker_threads = read_offline_threads_env()?;
-    let max_heavy_jobs = match std::env::var("OPEN_KARAOKE_MAX_HEAVY_JOBS") {
-        Ok(text) => parse_max_heavy_jobs(&text)?,
-        Err(std::env::VarError::NotPresent) => None,
-        Err(error) => return Err(format!("OPEN_KARAOKE_MAX_HEAVY_JOBS: {error}").into()),
-    };
+    let (worker_threads, max_heavy_jobs) = read_worker_limits_env()?;
     let live_scoring = read_live_scoring_env()?;
     let library = SongLibrary::open(data.join("artifacts"), data.join("songs"))?;
     let service = AnalysisService::start(AnalysisConfig {
