@@ -1,6 +1,6 @@
 # #108 版付き解析品質レポート 設計
 
-> 状態: 108.1 実装（Python純関数とデータ型）、108.2 実装（`song.py`が完了時に`quality_report.json`をworker artifactとして公開。Core/GUI/bundle未接続）。108.3 実装（`repair_planner.py`の純関数`plan_repairs`で再解析計画を決める。実行・Job接続は未実装）。108.4 実装（`repair_executor.py`の`execute_plan`/`finalize_report`。実Adapter・Job接続は未実装）。108.5 のうちCore転送のみ実装（`GET /songs/{id}/quality-report`）。GUI表示は108.5で実装（合成JSONでの契約テストのみ、repair表示は未実装）。108.6aは差分計画と共同再整列への配線まで実装（Job接続は未実装）。108.6の校正は未実装。精度・実歌唱での有効性は主張しない（合成flagでの契約テストのみ）。
+> 状態: 108.1 実装（Python純関数とデータ型）、108.2 実装（`song.py`が完了時に`quality_report.json`をworker artifactとして公開。Core/GUI/bundle未接続）。108.3 実装（`repair_planner.py`の純関数`plan_repairs`で再解析計画を決める。実行・Job接続は未実装）。108.4 実装（`repair_executor.py`の`execute_plan`/`finalize_report`。実Adapter・Job接続は未実装。実行時間の上限`max_seconds`を任意指定で追加。CPU/VRAMの上限は未実装）。108.5 のうちCore転送のみ実装（`GET /songs/{id}/quality-report`）。GUI表示は108.5で実装（合成JSONでの契約テストのみ、repair表示は未実装）。108.6aは差分計画と共同再整列への配線まで実装（Job接続は未実装）。108.6の校正は未実装。精度・実歌唱での有効性は主張しない（合成flagでの契約テストのみ）。
 > 上位設計は [quality_and_ux_design.md](../quality_and_ux_design.md)（PR #139 で統合済み）。衝突時は同書へ追随する。
 
 ## 目的
@@ -20,8 +20,8 @@
 | スライス | 内容 |
 |---|---|
 | 108.2（実装済） | `song.py`の`_quality_report`が、検証済み歌詞区間の重なり(boundary)だけを診断し、歌詞・音符artifactのhash、各段のモデル参照(未公開の重みhashはnull)を付けて`quality_report.json`を結果の直前に公開。Whisper反復・整列被覆率は上流が値を出すまで評価しない。SongBundleには入れない。Coreの取り込み検査（結果以外の公開artifactは全てprovenance資産）に合わせ、`assets`へ`provenance/quality_report.json`として含め、Rustの`valid_suffix`が許可する |
-| 108.3（実装済） | `plan_repairs`: 再解析可能な診断だけを段ごとに区間化・併合・文脈付与し、予算（試行回数・区間数・区間長）超過は理由付きで見送る。起点段の下流閉包を無効化対象にし、計画を指紋付きJSONにする。integrity違反は見送る。CPU/VRAM/時間の上限とキャンセルは108.4の実行時に扱う |
-| 108.4（実装済） | `execute_plan`: 計画の区間を注入された`run_window`へ委譲し、上限（試行回数）内で未解決区間だけ再実行。区間の失敗・区間外の結果は元flagを保持して他区間を止めない。キャンセルは各区間の前に確認し部分結果を返さない。`local↔song`のsample写像`WindowMap`は範囲外を拒否。`finalize_report`が`kind=repair`・親hash付きで新レポートを組む。実Adapterによる音声切出し・再解析と、Job/artifact公開への接続は未実装 |
+| 108.3（実装済） | `plan_repairs`: 再解析可能な診断だけを段ごとに区間化・併合・文脈付与し、予算（試行回数・区間数・区間長）超過は理由付きで見送る。起点段の下流閉包を無効化対象にし、計画を指紋付きJSONにする。integrity違反は見送る。CPU/VRAMの上限は108.4の実行時に扱う（未実装）。時間の上限は`execute_plan`の`max_seconds`で実行時だけに掛け、計画には含めない |
+| 108.4（実装済） | `execute_plan`: 計画の区間を注入された`run_window`へ委譲し、上限（試行回数）内で未解決区間だけ再実行。区間の失敗・区間外の結果は元flagを保持して他区間を止めない。キャンセルは各区間の前に確認し部分結果を返さない。時間上限（任意、`max_seconds`と注入`clock`）は各区間の前に確認し、超えた区間を`timed_out`として元のflagを保つ。1区間も実行しなかった試行は回数に数えない。区間の実行中は打ち切らない。`local↔song`のsample写像`WindowMap`は範囲外を拒否。`finalize_report`が`kind=repair`・親hash付きで新レポートを組む。実Adapterによる音声切出し・再解析と、Job/artifact公開への接続は未実装 |
 | 108.5（Core転送のみ実装済） | `SongLibrary::read_quality_report` と `GET /songs/{id}/quality-report`（認証・版・no-store共通）。無い・未対応版・壊れ・巨大は fail closed（404/422/413）。GUI（`blocked`は「再生は推奨されません」と示すだけで再生は止めない。再生の拒否はCore側の後続。`gui/OpenKaraoke.Client/QualityReportView.cs`、`ICoreApi.GetQualityReportAsync`、`ShellViewModel.Quality`、`MainWindow.axaml`）は再生可否と警告（一意コード→日本語文言、時間範囲、根拠=診断/校正済み/必須）を表示する。404=レポート無しは非表示、未知版・未知playability・不正形は「読めない（再生可否は不明）」と示し、未知コードや不正な行も捨てずに表示する。レポート取得に失敗しても曲の表示は止めない。repair availabilityの表示は実Adapterが無いため未実装。テスト: `gui/OpenKaraoke.Client.Tests/QualityReportTests.cs`、`SongTests.QualityInViewModel`（実GUIの目視・画面キャプチャは未実施） |
 | 108.6 | #42非公開セットでの校正・ベースライン比較（`calibrated` を使う唯一の経路） |
 

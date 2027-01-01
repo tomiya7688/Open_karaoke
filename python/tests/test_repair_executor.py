@@ -161,3 +161,53 @@ def test_window_map_converts_and_rejects_out_of_range():
         mapping.to_song(mapping.length + 1)
     with pytest.raises(QualityReportError):
         mapping.to_local(0)
+
+
+def test_time_budget_stops_before_the_next_window_and_keeps_its_flags():
+    report = make_report((10 * RATE, 12 * RATE), (40 * RATE, 41 * RATE))
+    plan = planned(report)
+    assert len(plan.windows) == 2
+    now = [0.0]
+    calls = []
+
+    def runner(window, mapping):
+        calls.append(mapping.song_start)
+        now[0] += 2.0
+        return ()
+
+    result = execute_plan(report, plan, runner, max_seconds=1.0, clock=lambda: now[0])
+    assert len(calls) == 1
+    assert [o.status for o in result.outcomes] == ["resolved", "timed_out"]
+    assert [f.start_sample for f in result.flags] == [40 * RATE]
+    assert result.attempt.pass_index == 1
+
+
+def test_time_budget_does_not_count_a_pass_that_ran_no_window():
+    report = make_report((10 * RATE, 12 * RATE))
+    plan = planned(report, max_attempts=2)
+    now = [0.0]
+
+    def runner(window, mapping):
+        now[0] += 5.0
+        return (residual(10 * RATE, 12 * RATE),)
+
+    result = execute_plan(report, plan, runner, max_seconds=1.0, clock=lambda: now[0])
+    assert result.outcomes[0].status == "timed_out" and result.outcomes[0].passes == 1
+    assert result.attempt.pass_index == 1
+
+
+@pytest.mark.parametrize("bad", [0, -1.0, float("nan"), float("inf"), True, "1"])
+def test_time_budget_must_be_a_positive_finite_number(bad):
+    report = make_report((10 * RATE, 12 * RATE))
+    with pytest.raises(QualityReportError):
+        execute_plan(report, planned(report), lambda w, m: (), max_seconds=bad)
+
+
+def test_without_a_time_budget_the_clock_is_never_read():
+    report = make_report((10 * RATE, 12 * RATE), (40 * RATE, 41 * RATE))
+
+    def clock():
+        raise AssertionError("clock must not be read without max_seconds")
+
+    result = execute_plan(report, planned(report), lambda w, m: (), clock=clock)
+    assert {o.status for o in result.outcomes} == {"resolved"}
