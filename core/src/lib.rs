@@ -1627,4 +1627,102 @@ mod tests {
         );
         assert_eq!(off.snapshot(id).await.unwrap().deferred_reason, None);
     }
+
+    /// {
+    ///   責務: [`job_record`: 試験用のJob記録を、状態と作成時刻だけ指定して作る]
+    ///   処理: [1: 未使用項目を空にしたJobを作る, 2: 購読用のbroadcastを作る]
+    ///   引数: [`status`: Jobの状態, `created_at`: 作成時刻]
+    ///   戻り値: [`admit_job` へ渡せる`JobRecord`]
+    /// }
+    fn job_record(status: JobStatus, created_at: DateTime<Utc>) -> (Uuid, JobRecord) {
+        let id = Uuid::new_v4();
+        let (events, _) = broadcast::channel(4);
+        let snapshot = Job {
+            id,
+            kind: "analysis.stems".to_owned(),
+            status,
+            progress: 0.0,
+            stage: "test".to_owned(),
+            created_at,
+            started_at: None,
+            finished_at: None,
+            error: None,
+            artifacts: Vec::new(),
+            imported_song: None,
+            audio_sha256: None,
+            model_id: None,
+            model_source: None,
+            selected_model_id: None,
+            selection_fallback_reason: None,
+            model_plan: None,
+            deferred_reason: None,
+        };
+        (
+            id,
+            JobRecord {
+                snapshot,
+                cancelled: false,
+                import_control: None,
+                events,
+            },
+        )
+    }
+
+    /// {
+    ///   責務: [`admit_job`: 未完了Job上限と保持履歴上限の既存挙動を固定する]
+    ///   処理: [
+    ///     1: 未完了が16件なら429で拒否する,
+    ///     2: 未完了15件なら受け付ける,
+    ///     3: 履歴が512件のとき最古の完了Jobだけを削除して受け付ける,
+    ///     4: 未完了Jobは履歴上限の削除対象にしない
+    ///   ]
+    ///   引数: []
+    ///   戻り値: なし（assertで検証する）
+    /// }
+    #[test]
+    fn admission_budget_limits_active_jobs_and_evicts_oldest_terminal_history() {
+        let base = Utc::now();
+        let mut full_active = HashMap::new();
+        for _ in 0..MAX_ACTIVE_JOBS {
+            assert!(admit_job(&mut full_active).is_ok());
+            let (id, record) = job_record(JobStatus::Running, base);
+            full_active.insert(id, record);
+        }
+        let error = admit_job(&mut full_active).unwrap_err();
+        assert_eq!(error.0, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(error.1, "Too many active jobs");
+
+        let mut history = HashMap::new();
+        let mut oldest = None;
+        for offset in 0..MAX_RETAINED_JOBS {
+            let created = base + chrono::TimeDelta::seconds(i64::try_from(offset).unwrap());
+            let (id, record) = job_record(JobStatus::Completed, created);
+            if offset == 0 {
+                oldest = Some(id);
+            }
+            history.insert(id, record);
+        }
+        assert_eq!(history.len(), MAX_RETAINED_JOBS);
+        assert!(admit_job(&mut history).is_ok());
+        assert_eq!(history.len(), MAX_RETAINED_JOBS - 1);
+        assert!(!history.contains_key(&oldest.unwrap()));
+
+        let mut mixed = HashMap::new();
+        let (active_id, active) = job_record(JobStatus::Running, base - chrono::TimeDelta::days(1));
+        mixed.insert(active_id, active);
+        let (oldest_done, done) =
+            job_record(JobStatus::Failed, base - chrono::TimeDelta::seconds(1));
+        mixed.insert(oldest_done, done);
+        for offset in 0..MAX_RETAINED_JOBS - 2 {
+            let created = base + chrono::TimeDelta::seconds(i64::try_from(offset).unwrap());
+            let (id, record) = job_record(JobStatus::Cancelled, created);
+            mixed.insert(id, record);
+        }
+        assert!(admit_job(&mut mixed).is_ok());
+        assert!(
+            mixed.contains_key(&active_id),
+            "active jobs are never evicted"
+        );
+        assert!(!mixed.contains_key(&oldest_done));
+    }
 }

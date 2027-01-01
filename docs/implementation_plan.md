@@ -60,7 +60,9 @@ Issueのopen/closedと実装コードの存在が一致しないケースは
 | #41.2 HTTP処理予算 | P1 | #41.1 | 全ルート合計64件の同時処理を制限し、超過は429、応答生成後に枠を返す。TCP接続総数とは分ける |
 | #41.3 エラー表現の統一 | P1 | #41.2 | 製品Coreのframework由来エラーをJSONへ揃え、405の`Allow`を保持する |
 
-#41の残りはTCP接続総数の制限・timeoutとクライアント別認可の要否を個別に判断する。
+#41.1〜#41.3はコード上で実装・試験済み（確認済み: SSE予算は `core/tests/job_api.rs` の `sse_connection_budget_limits_and_recovers`、HTTP処理予算は `core/src/session.rs` の `request_budget_rejects_overflow_and_recovers`、JSONエラー統一は `framework_errors_are_normalized_to_json`、未完了・保持履歴の上限は `core/src/lib.rs` の `admission_budget_limits_active_jobs_and_evicts_oldest_terminal_history`）。
+
+#41の残りはTCP接続総数の制限・timeout（上限値と超過時の応答が仕様に未定義のため未実装）とクライアント別認可の要否を個別に判断する。
 
 ### #42の実装単位（P0は空けておく）
 

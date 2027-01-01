@@ -154,6 +154,9 @@ ASR/分離の入力はCore artifact root配下へ置き、`analysis.input_artifa
 - エラーは `{"error":"message"}`、レスポンスはCache-Control: no-store。秘密値をエラーへ含めない。
 - 製品Coreはframework由来の404・405・不正なURL/本文のエラーもJSONへ揃える。405の`Allow`ヘッダーは保持する。
 
+未完了Job16件・保持履歴512件の受付規則（履歴は最古の完了Jobだけを削除し、未完了Jobは削除しない）は
+`core/src/lib.rs` の `admission_budget_limits_active_jobs_and_evicts_oldest_terminal_history` で固定する。
+
 Job履歴はメモリ内のみ。破棄済み・再起動前Jobは404で、SSEのEvent-IDリプレイも未実装。
 SSEの受信が遅れて更新を取りこぼした場合は接続を閉じる。クライアントは再接続し、最新snapshotから状態を復元する。
 一方、登録済み曲はディスクにあり、新Coreから `/songs` で読める。
