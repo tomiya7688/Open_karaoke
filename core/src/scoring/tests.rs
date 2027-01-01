@@ -793,6 +793,23 @@ fn note_starting_mid_hop_counts_the_slot_containing_its_start() {
 }
 
 /// {
+///   責務: [`voiced_frame_before_note_start_is_not_credited_to_coverage`: 開始がhopの途中のとき、開始より前にある有声frameを歌唱範囲として数えないことを固定するテスト]
+///   処理: [1: 開始48100・終端72000のノートで、slot100（frame位置48000は開始より前）を含むslot100〜150を有声にする, 2: 有声slotは49（slot100は数えない）で、coverageが0.98になることを確かめる]
+///   引数: []
+///   戻り値: []
+/// }
+#[test]
+fn voiced_frame_before_note_start_is_not_credited_to_coverage() {
+    let result = single_note_result(48_100, 72_000, |slot| (100..=150).contains(&slot));
+    assert_eq!(result.slots, 50, "分母は開始を含むslot100から数える");
+    assert_eq!(
+        result.voiced_slots, 49,
+        "slot100のframe位置48000は開始48100より前なので有声として数えない"
+    );
+    assert!((result.coverage - 0.98).abs() < 1e-12);
+}
+
+/// {
 ///   責務: [`timeline_end_on_a_hop_boundary_is_outside_timeline`: 譜面終端がhop境界ちょうどのとき終端frameを`OutsideTimeline`として数えることを固定するテスト]
 ///   処理: [1: 終端72000のノートで`timeline`終端81600を求める, 2: その位置のframeを流して`OutsideTimeline`になることを確かめる]
 ///   引数: []

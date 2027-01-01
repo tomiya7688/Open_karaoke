@@ -863,7 +863,7 @@ impl ScoringSession {
     /// {
     ///   責務: [`score_note`: 1ノートのcoverage・pitch・timing・stabilityと合成点を計算する]
     ///   処理: [
-    ///     1: 重なるslotからcoverageを数える
+    ///     1: 重なるslotを分母に、音符区間内の有声frameのslotを分子にしてcoverageを数える
     ///     2: 冒頭遷移部を除いた有声frameで音程指標を求める
     ///     3: 発声開始ずれを求める
     ///     4: 両端遷移部を除いた定常部で安定度を求める
@@ -882,10 +882,8 @@ impl ScoringSession {
             .iter()
             .filter(|slot| **slot != Slot::Empty)
             .count() as u64;
-        let voiced_slots = self.slots[range]
-            .iter()
-            .filter(|slot| matches!(slot, Slot::Voiced { .. }))
-            .count() as u64;
+        // 有声slotは、frame位置が音符区間内のものだけを数える（pitch指標の voiced_in と同じ条件）。
+        let voiced_slots = self.voiced_in(note.start, note.end).count() as u64;
         let coverage = if slots == 0 {
             0.0
         } else {
