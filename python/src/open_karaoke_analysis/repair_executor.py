@@ -2,13 +2,15 @@
 #108.4 限定再解析の実行制御(RepairExecutor)。
 
 RepairPlanの区間を、注入された`run_window`へ委譲して再解析し、結果のflagを元レポートへ反映する。
-モデル推論・I/Oはここでは行わない(呼び出し側のAdapterが担う)。上限・キャンセル・出典記録だけを守る。
+モデル推論・I/Oはここでは行わない(呼び出し側のAdapterが担う)。上限・キャンセル・時間上限・出典記録だけを守る。
 """
 
 from __future__ import annotations
 
+import math
+import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .adapters import AnalysisCancelled
 from .contracts import ServiceError
@@ -97,8 +99,12 @@ class WindowOutcome:
     {
       責務: [WindowOutcome: 1区間の再解析の結末。黙って捨てずに理由を残す]
       フィールド: [
-        window: 対象区間, status: resolved|unresolved|failed|rejected,
+        window: 対象区間, status: resolved|unresolved|failed|rejected|timed_out,
         passes: その区間を実行した回数, remaining: 反映後に残るflag
+      ]
+      補足: [
+        timed_out は時間上限で実行を打ち切った区間。
+        元のflag(またはその時点で残るflag)を保持する
       ]
     }
     """
@@ -142,11 +148,34 @@ def _inside(flag: QualityFlag, stage: str, mapping: WindowMap) -> bool:
     )
 
 
+def _deadline(max_seconds: float | None, clock: Callable[[], float]) -> float | None:
+    """
+    {
+      責務: [_deadline: 時間上限から打ち切り時刻を求める(上限なしならNone)]
+      処理: [
+        1: 上限なしならNoneを返す(clockを読まない),
+        2: 正の有限の実数か検査(boolと文字列は拒否),
+        3: 現在時刻に上限を足す
+      ]
+      引数: [max_seconds: 時間上限(秒)、clock: 単調増加する時計(注入)]
+      戻り値: [打ち切り時刻(clockの単位)、または None]
+      エラー: [QualityReportError: 上限が正の有限の数でない]
+    }
+    """
+    if max_seconds is None:
+        return None
+    if type(max_seconds) not in (int, float) or not math.isfinite(max_seconds) or max_seconds <= 0:
+        raise QualityReportError("time budget must be a positive finite number of seconds")
+    return clock() + max_seconds
+
+
 def execute_plan(
     report: QualityReport,
     plan: RepairPlan,
     run_window: WindowRunner,
     cancelled: Callable[[], bool] = lambda: False,
+    max_seconds: float | None = None,
+    clock: Callable[[], float] = time.monotonic,
 ) -> RepairResult:
     """
     {
@@ -154,22 +183,33 @@ def execute_plan(
       処理: [
         1: 計画が空なら何も呼ばず元flagを返す,
         2: 試行ごとに未解決の区間だけをrun_windowへ委譲(実行前に毎回キャンセル確認),
-        3: 区間の失敗・不正な結果は元flagを保持し、他の区間を止めない,
-        4: 解消した区間の元flagを除き、未解消は再評価flagで置き換える,
-        5: 実行した場合のみ親hash付きのrepair出典を付けて返す
+        3: 区間の実行前に時間上限を確認し、超えていれば残りをtimed_outにして打ち切る,
+        4: 区間の失敗・不正な結果は元flagを保持し、他の区間を止めない,
+        5: 解消した区間の元flagを除き、未解消は再評価flagで置き換える,
+        6: 1区間も実行しなかった試行は回数に数えず、
+           実行した場合のみ親hash付きのrepair出典を付けて返す
       ]
-      引数: [report: 元レポート, plan: 計画, run_window: 区間実行(注入), cancelled: 中止判定]
+      引数: [
+        report: 元レポート, plan: 計画, run_window: 区間実行(注入),
+        cancelled: 中止判定, max_seconds: 時間上限(秒、Noneなら無制限),
+        clock: 単調時計(注入、既定はtime.monotonic)
+      ]
       戻り値: [RepairResult]
-      副作用: [run_windowが持つもの以外なし]
+      副作用: [run_windowが持つもの以外なし(clockは時間上限指定時のみ読む)]
       エラー: [
         AnalysisCancelled: 中止された場合(部分結果は返さない),
-        QualityReportError: 計画が別のレポート用に作られた場合
+        QualityReportError: 計画が別のレポート用に作られた場合、または時間上限が不正な場合
       ]
-      補足: [attemptの親は計画の入力指紋(元レポートhash)。精度の改善は主張しない]
+      補足: [
+        attemptの親は計画の入力指紋(元レポートhash)。精度の改善は主張しない。
+        時間上限は実行時だけの制約で計画には含めない(計画の指紋は変えない)。
+        区間の実行中は打ち切らない(runner側の責務)。そのため結果は時間に依存しうる
+      ]
     }
     """
     if plan.input_fingerprint != report.sha256():
         raise QualityReportError("repair plan was made for a different report")
+    deadline = _deadline(max_seconds, clock)
     if not plan.actionable:
         return RepairResult(None, (), report.flags)
     state = {
@@ -186,11 +226,19 @@ def execute_plan(
         pending = [w for w, o in state.items() if o.status == "unresolved"]
         if not pending:
             break
-        passes_used += 1
+        ran = False
         for window in pending:
             if cancelled():
                 raise AnalysisCancelled
+            if deadline is not None and clock() >= deadline:
+                state[window] = replace(state[window], status="timed_out")
+                continue
             state[window] = _run_one(state[window], window, run_window)
+            ran = True
+        if ran:
+            passes_used += 1
+        else:
+            break
     kept = [
         f
         for f in report.flags
