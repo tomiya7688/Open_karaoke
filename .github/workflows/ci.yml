@@ -49,6 +49,13 @@ jobs:
             --output artifacts/pitch-regression.json \
             --max-ensemble-median-cents 5 \
             --max-ensemble-gross-rate 0.05
+      - name: Accuracy gate (thresholds and baseline regression)
+        run: |
+          python -m open_karaoke_analysis.threshold_gate \
+            artifacts/pitch-regression.json \
+            python/tests/fixtures/accuracy_gate_pitch.json \
+            --baseline python/tests/fixtures/accuracy_gate_pitch_baseline.json \
+            --output artifacts/pitch-accuracy-gate.json
       - name: Rust format and lint
         run: |
           cargo fmt --all -- --check
@@ -68,6 +75,7 @@ jobs:
           path: |
             artifacts/python-tests.xml
             artifacts/pitch-regression.json
+            artifacts/pitch-accuracy-gate.json
             artifacts/audio-clock-regression.json
           if-no-files-found: ignore
 

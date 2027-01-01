@@ -1,0 +1,9 @@
+{
+  "dataset": "generated-harmonic-tone-sweep-v1",
+  "external_recordings": false,
+  "ensemble": {
+    "median_abs_cents": 0.029698159007728396,
+    "gross_pitch_error_rate": 0.0,
+    "voiced_recall": 1.0
+  }
+}

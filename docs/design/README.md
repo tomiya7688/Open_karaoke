@@ -24,7 +24,7 @@
 | #15 GUI/Core接続 | シェル実装済み | [Desktop client](../desktop_client.md) | #41 | #16/#110と並行 |
 | #16 カラオケ画面 | 16.1表示＋16.2 `PlaybackFollower`/再生操作（mock Coreのみ・実Window未確認） | [#16設計](issue-16-karaoke-screen.md) | #107 #14 | 16.3（歌唱線。#14のイベント待ち） |
 | #17 モデル選択 | 検出・保存選択済み。song各段はPython側pin済み | [Model Plugins](../model_plugins.md) | - | [#109設計](issue-109-model-plan.md) 109.2 |
-| #18 Evaluator/CI | 一部実装 | [Testing](../testing.md)、[実装単位](../implementation_plan.md#18の実装単位p0は空けておく) | - | #18.6cまで実装済み。精度回帰ゲートは後続 |
+| #18 Evaluator/CI | 一部実装 | [Testing](../testing.md)、[実装単位](../implementation_plan.md#18の実装単位p0は空けておく) | - | #18.7（汎用の精度ゲート、合成ピッチのCI判定）まで実装済み。実モデル・実データの精度CIは後続 |
 | #19 リリース評価 | 未 | [#19設計](issue-19-release-evaluation.md) | #18 #42 #39 | 19.1 |
 | #36 全曲解析/登録 | Python/登録API済み。36.1（`audio.import`正規化Job）実装済み、36.2はクライアント連鎖に決定、36.3（入力上限・掃除）・36.4（連鎖ロジック・取込タブ）実装済み。実曲の通し確認(36.5)未 | [#36残り設計](issue-36-source-import-flow.md)、[全曲解析](../full_song_analysis.md)、[登録](../song_import.md) | #4 | 36.5（実曲確認） |
 | #185 重複取込の検出 | 185.1〜185.3 実装済み（audio.importがSHA-256を記録・`GET /songs?source_audio_sha256=`・取込フローの確認とGUI）。実画面の目視は未確認 | [#185設計](issue-185-duplicate-import.md)、[#36残り設計](issue-36-source-import-flow.md) | #36 | 185.3 |
