@@ -91,5 +91,5 @@ Close済みIssueの完了条件から残る連結・実録評価・ペア原子�
 
 実装順序は [Implementation Plan](implementation_plan.md)。
 #36のGUI取込、MIDI入力#37、採点#14、カラオケ画面#16、同梱配布#39をつなぐ。
-#41ではクライアント別ACL、購読/接続資源制限、再起動後のJob状態などが残る。
+#41ではクライアント別ACL、TCP接続総数・timeoutの制限などが残る（SSE・HTTP処理予算とJob上限は実装・試験済み）。
 AI作業は [AI_CONTEXT.md](../AI_CONTEXT.md) から対象仕様・source・matching testsへ絞る。
