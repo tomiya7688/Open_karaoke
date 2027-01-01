@@ -387,3 +387,45 @@ def test_onset_timing_is_opt_in_and_accepts_low_score_characters(tmp_path):
     assert on["status"] == "aligned" and "onset_timing" in on["flags"]
     first, second = on["characters"]
     assert first["end_sample"] == second["start_sample"]  # 終了は次の出だしまで延びる
+
+
+@pytest.mark.parametrize("trim", [False, True])
+def test_joint_realign_applies_the_same_silent_tail_rule(audio, trim):
+    """
+    {
+      責務: [共同再整列でも末尾の除外が同じ規則で働き、印は最後の行だけに付くことを確かめる],
+      引数: [audio: 2秒の音声, trim: trim_silent_tailを有効にするか]
+    }
+    """
+
+    class DelimiterTail(ScriptedBackend):
+        vocabulary = {"あ": 1, "い": 2}
+
+        def emissions(self, samples):
+            """
+            {
+              責務: [emissions: 末尾が単語区切り(クラス3)だけのlog確率を返す],
+              引数: [samples: 使わない],
+              戻り値: [末尾で最後の文字の確率がblankより僅かに高いlog確率]
+            }
+            """
+            values = np.full((len(self.path) + 1, 4), 1e-9)
+            values[np.arange(len(self.path)), self.path] = 0.99
+            # 最後の「あ」の本来の2フレームを弱くし(先頭側をやや強く)、末尾へ移りやすくする。
+            values[len(self.path) - 3, [0, 1]] = [0.7, 0.3]
+            values[len(self.path) - 2, [0, 1]] = [0.9, 0.1]
+            values[-1, [1, 3]] = [1e-8, 1.0]
+            return np.log(values / values.sum(axis=1, keepdims=True))
+
+    options = {**OPTIONS, "min_token_score": 0.0, **({"trim_silent_tail": True} if trim else {})}
+    lines = pair()
+    for item in lines:
+        for char in item["characters"]:
+            char["score"] = None
+    outcome = realign_adjacent(lines, audio, DelimiterTail(JOINT), options, lambda: None)
+    assert outcome.accepted
+    first, second = outcome.lines
+    assert "silent_tail_trimmed" not in first["flags"]
+    assert ("silent_tail_trimmed" in second["flags"]) is trim
+    # 全14フレーム中、除外時は本来の位置(11フレーム目の終わり)、無効時は末尾で終わる。
+    assert second["end_sample"] == (2 * (11 if trim else 14) * 96_000 + 14) // 28

@@ -124,6 +124,7 @@ def evaluate(
     onset_timing: bool = False,
     accompaniment_db: float | None = None,
     segment_tail_ms: float | None = None,
+    trim_silent_tail: bool = False,
 ) -> dict:
     """
     {
@@ -138,7 +139,9 @@ def evaluate(
         substitute: 語彙外の仮名を1文字ずつ置き換える対応(測定用。省略時は置換しない),
         product_substitution: 製品の`substitute_unsupported`(同音の別表記への置換)を有効にするか,
         onset_timing: 製品の`onset_timing`を有効にし、公開された文字の時刻(start/end)で測るか,
-        accompaniment_db: 指定すると、自作の伴奏を歌声対伴奏の比(dB)で混ぜて整列する(分離なし)
+        accompaniment_db: 指定すると、自作の伴奏を歌声対伴奏の比(dB)で混ぜて整列する(分離なし),
+        segment_tail_ms: 区間の終わりを参照の最後の音節の後ろ何msにするか(省略時は曲全体),
+        trim_silent_tail: 製品の`trim_silent_tail`(根拠の無い末尾フレームの除外)を有効にするか
       ]
       戻り値: [曲ごとの結果と全体の集計]
       副作用: [workへ一時ファイルを書く。モデルが無ければ取得を試みる]
@@ -191,6 +194,7 @@ def evaluate(
                         "lyrics_artifact": "lyrics.json",
                         **({"substitute_unsupported": True} if product_substitution else {}),
                         **({"onset_timing": True} if onset_timing else {}),
+                        **({"trim_silent_tail": True} if trim_silent_tail else {}),
                     }
                 ),
             )
@@ -303,7 +307,8 @@ def main(argv: list[str] | None = None) -> int:
       引数: [
         argv: corpus(展開先), reference(pjs_referenceの出力), output,
         --work(作業場所), --substitute(語彙外の仮名の置換),
-        --product-substitution(製品の同音置換を有効にする)
+        --product-substitution(製品の同音置換を有効にする),
+        --trim-silent-tail(根拠の無い末尾フレームを除く)
       ]
       戻り値: [終了コード(0)]
       副作用: [出力JSONとworkへの書込み、モデル取得]
@@ -335,6 +340,9 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="区間の終わりを参照の最後の音節の後ろ何msにするか（省略時は曲全体）",
     )
+    parser.add_argument(
+        "--trim-silent-tail", action="store_true", help="製品の trim_silent_tail を使う"
+    )
     arguments = parser.parse_args(argv)
     substitute: dict[str, str] = {}
     for item in filter(None, arguments.substitute.split(",")):
@@ -362,6 +370,7 @@ def main(argv: list[str] | None = None) -> int:
         arguments.onset_timing,
         arguments.accompaniment_db,
         arguments.segment_tail_ms,
+        arguments.trim_silent_tail,
     )
     arguments.output.parent.mkdir(parents=True, exist_ok=True)
     arguments.output.write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")

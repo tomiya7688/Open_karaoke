@@ -21,7 +21,7 @@
 | 入力変換 / 48kHz正規化 | 実装あり。FFmpeg必要、全曲Jobへの接続は未完 | `audio_import.rs`、[Audio Import](audio_import.md) |
 | ボーカル分離 | UMX-HQ Adapterあり / 実録評価未完 | `stems.py`、[Stem Separation](stem_separation.md) |
 | 歌詞候補生成 | Whisper Adapterあり / 実録評価未完 | `lyrics.py`、[Lyric Transcription](lyric_transcription.md) |
-| 歌詞整列・参照歌詞 | 日本語CTC Adapterあり。行末の終了を延ばす任意オプション（既定無効、#277）と行末診断スクリプト（#255）あり / 実録評価未完 | `alignment.py`、[Lyric Alignment](lyric_alignment.md) |
+| 歌詞整列・参照歌詞 | 日本語CTC Adapterあり。行末の終了を延ばす任意オプション（既定無効、#277）、根拠の無い末尾フレームを除く任意オプション（既定無効、#228、実データ未評価）と行末診断スクリプト（#255）あり / 実録評価未完 | `alignment.py`、[Lyric Alignment](lyric_alignment.md) |
 | GPU優先推論 | `device=auto`（cuda可ならGPU）とOOM段階フォールバック（縮小→fp32→CPU）を追加 / torchモックの単体テストのみ、このブランチでの実機GPU実行は未確認 | `device.py`、[GPU優先推論](design/gpu-first-inference.md) |
 | オフラインF0 | YIN・NACFの切替/合議あり / 実録評価未完 | `pitch.py`、[Pitch Analysis](pitch_analysis.md) |
 | Vocal Event | 境界evidence/fusionあり / 未校正 | `vocal_events.py`、[Vocal Events](vocal_events.md) |

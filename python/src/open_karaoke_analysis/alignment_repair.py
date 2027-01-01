@@ -14,6 +14,7 @@ from typing import Any
 
 from .alignment import (
     aggregate_units,
+    align_with_tail_trim,
     extend_to_next_onset,
     needs_inference,
     read_segment_audio,
@@ -22,7 +23,7 @@ from .alignment import (
 )
 from .alignment_text import RATE, normalized_chars
 from .contracts import ServiceError
-from .ctc_alignment import align_tokens, frame_samples
+from .ctc_alignment import frame_samples
 from .quality_report import QualityFlag, QualityReport
 from .repair_executor import RepairResult, WindowMap, execute_plan
 from .repair_planner import RepairPlan, RepairWindow
@@ -94,13 +95,14 @@ def realign_adjacent(
       処理: [
         1: 区間数・窓の長さ(30秒)・文字数(512)・語彙を検査(超過は理由付きで不採用),
         2: 元のASR窓の和集合を初回と同じ前処理(`read_segment_audio`)で読む,
-        3: 連結した文字を共同CTCで解き、frameを和集合全体でsampleへ写す,
+        3: 連結した文字を共同CTCで解き(trim_silent_tail有効時は根拠の無い末尾を除く)、
+           frameを和集合全体でsampleへ写す,
         4: 全文字整列済み・順序通り・窓内・窓外の隣接と非重複・平均scoreが元以上、の時だけ採用
       ]
       引数: [
         lines: 時刻順の元の整列行(alignment.jsonのlines),
         audio: 48 kHz float32のsoundfile.SoundFile, backend: 準備済みのCTC backend,
-        options: 整列options(min_token_scoreとunit_kind), checkpoint: 中断確認,
+        options: 整列options(min_token_scoreとunit_kindなど), checkpoint: 中断確認,
         previous_end/next_start: 窓の外の隣接区間の確定時刻(無ければNone)
       ]
       戻り値: [RealignOutcome]
@@ -144,7 +146,7 @@ def realign_adjacent(
         token_char(c["char"], backend.vocabulary, substitute) for ch in per_line for c in ch
     ]
     tokens = [backend.vocabulary[r[0]] for r in resolved]
-    spans = align_tokens(emissions, tokens, backend.blank_id, checkpoint)
+    spans, trimmed = align_with_tail_trim(emissions, tokens, backend.blank_id, options, checkpoint)
     if spans is None:
         return _reject("no_ctc_path", original)
     minimum = options["min_token_score"]
@@ -177,6 +179,8 @@ def realign_adjacent(
             )
         if onset:
             extend_to_next_onset(rows)
+        # 末尾を除いた印は、末尾を含む最後の行だけに付ける。
+        tail_flags = ["silent_tail_trimmed"] if trimmed and line is lines[-1] else []
         result.append(
             {
                 "id": line["id"],
@@ -198,6 +202,7 @@ def realign_adjacent(
                         in ("overlapping_asr_windows_review", "unsupported_characters_substituted")
                     ),
                     "joint_realigned",
+                    *tail_flags,
                 ],
                 "words": aggregate_units(line["text"], rows, options["unit_kind"], line["id"]),
                 "frame_count": len(emissions),

@@ -297,6 +297,22 @@ PJS（Koguchi & Takamichi, 2020）は、配布ページとコーパス同梱の 
 - 製品の区間の末端で、同じ `|` の出力が起きるかは未確認です。
 - 修正案（未実施）: 末尾で空白にも文字にも確率が残らないフレームを、終了の候補から外す。または区間の終わりを、モデルの出力が安定する位置で切る。どちらも製品の挙動を変えるため、設計書の更新と再評価を同じ単位で行います。
 
+### 末尾フレームの除外（`trim_silent_tail`、#228）
+
+**要約**: 末尾の根拠が無いフレームを除く任意設定を追加しました（[規則](lyric_alignment.md#末尾の根拠が無いフレームの除外既定は無効228)）。合成の emission では、最後の文字が本来の位置に戻ります。PJS での効果は未測定です。
+
+上の「修正案」のうち、終了の候補から末尾のフレームを外す案を実装したものです。次の条件で比べると、効果を測れます。
+
+```bash
+PYTHONPATH=python/src python3 -m open_karaoke_analysis.pjs_alignment_eval <PJS> <参照JSON> <出力JSON> --product-substitution
+PYTHONPATH=python/src python3 -m open_karaoke_analysis.pjs_alignment_eval <PJS> <参照JSON> <出力JSON> --product-substitution --trim-silent-tail
+```
+
+**未確認**
+- 張り付いた 9 曲で、行末の終了誤差がどれだけ減るか。
+- 末尾で文字が勝たない 84 曲のうち、除外の対象になる曲の数。末尾が blank で占められる曲には、この設定は効きません。
+- 96 曲で既定の出力が変わらないことの再確認。既定では経路の解き方と設定が変わらないことを、合成データの試験で確かめただけです。
+
 ### onset_timing の既定の判断（#42、現時点の結論）
 
 **結論**: `onset_timing` の既定は **オフのまま** にします。
