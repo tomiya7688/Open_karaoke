@@ -672,12 +672,12 @@ struct CreateBody {
 
 /// {
 ///   責務: [`EventsQuery`: SSE再接続位置。`Last-Event-ID`ヘッダーでも指定できる]
-///   フィールド: [after: 受信済みの最後のevent_seq]
+///   フィールド: [after: 受信済みの最後のevent_seq(未解析の文字列。`Last-Event-ID`が無い時だけ数値として読む)]
 /// }
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct EventsQuery {
-    after: Option<u64>,
+    after: Option<String>,
 }
 
 /// {
@@ -874,7 +874,7 @@ async fn command(
 ///   責務: [`events`: 状態イベントと採点更新の上限付きSSE購読]
 ///   処理: [
 ///     1: 停止中なら503,
-///     2: `Last-Event-ID`を優先して読み(不正値は400)、無い時だけ`after`(query)を使う,
+///     2: `Last-Event-ID`を優先して読み(不正値は400)、無い時だけ`after`(query、不正値は400)を読む,
 ///     3: 購読を開始する(同時8本まで、超過は429),
 ///     4: `after`なしは現在のsnapshot、ありは続きのeventまたはgapを送り、以降をliveで流す,
 ///     5: 採点が接続されていれば現在値と変化をevent名`live_score`(`id`なし、最新値へまとめる)で流す
@@ -889,9 +889,9 @@ async fn events(
     headers: HeaderMap,
 ) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, KaraokeApiError> {
     ensure_running(&state)?;
-    // Last-Event-ID を ?after= より優先する。ヘッダーが無い時だけ ?after= を使う。
-    let after = match (headers.get("last-event-id"), query.after) {
-        (Some(value), _) => Some(
+    // Last-Event-ID を ?after= より優先する。ヘッダーが有る時は ?after= を読まない(不正でも無視する)。
+    let after = match headers.get("last-event-id") {
+        Some(value) => Some(
             value
                 .to_str()
                 .ok()
@@ -902,8 +902,14 @@ async fn events(
                     message: "invalid_request: Last-Event-ID must be an event_seq".to_owned(),
                 })?,
         ),
-        (None, Some(after)) => Some(after),
-        (None, None) => None,
+        None => match query.after {
+            Some(text) => Some(text.parse::<u64>().map_err(|_| KaraokeApiError {
+                status: StatusCode::BAD_REQUEST,
+                code: "invalid_after",
+                message: "invalid_request: after must be an event_seq".to_owned(),
+            })?),
+            None => None,
+        },
     };
     let stream = state
         .karaoke_host()
