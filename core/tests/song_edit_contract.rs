@@ -317,3 +317,35 @@ fn edit_command_round_trips_as_json() {
     let again: EditCommand = serde_json::from_str(&text).unwrap();
     assert_eq!(parsed, again);
 }
+
+/// {
+///   責務: [`sample_clock_stays_48khz_at_the_duration_boundary`: 曲長ちょうどの終端は受理し、束の48kHz時刻系を保つ。48kHz以外の束は編集で拒否する]
+///   処理: [1: `end_sample = duration_samples` のノート/歌詞を受理, 2: 結果の `sample_rate` ・ `duration_samples` が不変で validate を通る, 3: `sample_rate = 44100` の束は有効なopでも `BundleInvalid` で拒否]
+///   副作用: なし（入力束は変更しない）
+/// }
+#[test]
+fn sample_clock_stays_48khz_at_the_duration_boundary() {
+    let edited = apply_edit(
+        &bundle(),
+        &command(vec![
+            update_note(191_999, 192_000, 60),
+            EditOp::UpdateLyric {
+                id: "l1".to_owned(),
+                text: "hello".to_owned(),
+                start_sample: 0,
+                end_sample: 192_000,
+            },
+        ]),
+    )
+    .unwrap();
+    assert_eq!(edited.song.sample_rate, 48_000);
+    assert_eq!(edited.song.duration_samples, 192_000);
+    assert_eq!(edited.notes.notes[0].end_sample, 192_000);
+    edited.validate().unwrap();
+
+    let mut other_rate = bundle();
+    other_rate.song.sample_rate = 44_100;
+    let error =
+        apply_edit(&other_rate, &command(vec![update_note(48_000, 72_000, 62)])).unwrap_err();
+    assert_eq!(codes(error), vec![EditViolationCode::BundleInvalid]);
+}

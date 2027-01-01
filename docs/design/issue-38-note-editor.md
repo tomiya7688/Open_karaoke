@@ -45,6 +45,7 @@
 | 5 | 決定的出力: start/end/id順に整列、同入力で同一JSON | `output_is_deterministic_and_order_independent_for_adds` |
 | 6 | 出自表現の決定を記録（format_version不変、manual出自） | `applies_valid_edits_and_records_manual_origin`、上記「出自の区別」 |
 | 7 | 既存Song Data公開契約を変えない | `song_data.rs`は無変更（`song_edit.rs`新設とlib.rs登録のみ） |
+| 8 | 48kHz時刻整合: 曲長ちょうどの終端を受理し束のsample_rate・長さを保つ。48kHz以外の束は編集で拒否 | `sample_clock_stays_48khz_at_the_duration_boundary` |
 
 `base_generation`の競合判定・保存・invalidateは38.2で実装した。
 
