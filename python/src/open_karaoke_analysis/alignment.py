@@ -21,7 +21,7 @@ from .alignment_text import (
     reference_timeline,
 )
 from .contracts import ModelInfo, Role, ServiceError
-from .ctc_alignment import align_tokens, frame_samples
+from .ctc_alignment import TokenSpan, align_tokens, frame_samples
 from .device import resolve_device
 
 
@@ -29,7 +29,10 @@ class AlignmentOptions(BaseModel):
     """
     {
       責務: [AlignmentOptions: 歌詞整列の設定を保持し検証する],
-      フィールド: [line_end_extension_ms: 行末の終了を延ばす量(ミリ秒)。0(既定)は無効]
+      フィールド: [
+        line_end_extension_ms: 行末の終了を延ばす量(ミリ秒)。0(既定)は無効,
+        trim_silent_tail: 根拠の無い末尾フレームを除いて経路を解くか。既定は無効
+      ]
     }
     """
 
@@ -45,6 +48,7 @@ class AlignmentOptions(BaseModel):
     joint_realign: bool = False
     substitute_unsupported: bool = False
     onset_timing: bool = False
+    trim_silent_tail: bool = False
     line_end_extension_ms: int = Field(default=0, ge=0, le=5_000)
 
     @field_validator("device")
@@ -137,6 +141,50 @@ def has_emission_evidence(emissions, token_id: int, blank_id: int, span, thresho
         if math.exp(emissions[frame, blank_id]) >= threshold:
             return True
     return False
+
+
+def align_with_tail_trim(
+    emissions, tokens: list[int], blank_id: int, options: dict, checkpoint
+) -> tuple[list[TokenSpan] | None, bool]:
+    """
+    {
+      責務: [align_with_tail_trim: 設定が有効なら、根拠の無い末尾フレームを除いてCTC経路を解く],
+      処理: [
+        1: 無効ならそのまま全フレームで解く,
+        2: 最後の文字もblankも確率が下限未満のフレームを、末尾から連続する分だけ数えて除く,
+        3: 除いた結果に経路が無い(全フレームを除く場合を含む)なら、全フレームで解き直す
+      ],
+      引数: [
+        emissions: フレーム×クラスのCTC log確率,
+        tokens: 文字のクラス番号列,
+        blank_id: blankのクラス番号,
+        options: 整列の設定(trim_silent_tail),
+        checkpoint: 中断確認
+      ],
+      戻り値: [(文字ごとの区間またはNone, 末尾を除いた経路を使ったか)],
+      エラー: [ServiceError: emissionが不正、または格子が上限超過],
+      補足: [
+        末尾の「|」(単語区切り)が確率約1のフレームでは、文字とblankの微小な確率の比だけで
+        最後の文字が末尾へ移ることがある(#228)。区間の番号は元のemissionと共通なので、
+        時刻への写像には元のフレーム数を使う
+      ]
+    }
+    """
+    if options.get("trim_silent_tail") and tokens:
+        frames = len(emissions)
+        while frames and not has_emission_evidence(
+            emissions,
+            tokens[-1],
+            blank_id,
+            TokenSpan(frames - 1, frames, 0.0),
+            TAIL_TRIM_MIN_PROBABILITY,
+        ):
+            frames -= 1
+        if 0 < frames < len(emissions):
+            spans = align_tokens(emissions[:frames], tokens, blank_id, checkpoint)
+            if spans is not None:
+                return spans, True
+    return align_tokens(emissions, tokens, blank_id, checkpoint), False
 
 
 def extend_to_next_onset(rows: list[dict]) -> None:
@@ -354,7 +402,11 @@ def align_segment(
                 char["substituted_as"] = resolved
         if any("substituted_as" in c for c in chars):
             line["flags"].append("unsupported_characters_substituted")
-        spans = align_tokens(emissions, tokens, blank_id, context.checkpoint)
+        spans, trimmed = align_with_tail_trim(
+            emissions, tokens, blank_id, options, context.checkpoint
+        )
+        if trimmed:
+            line["flags"].append("silent_tail_trimmed")
         if spans is None:
             reason = "no_ctc_path"
         else:
@@ -441,6 +493,7 @@ class AlignmentAdapter:
             "joint_realign",
             "substitute_unsupported",
             "onset_timing",
+            "trim_silent_tail",
             "line_end_extension_ms",
         ):
             if not parsed.get(flag):

@@ -11,6 +11,7 @@ from open_karaoke_analysis.alignment import (
     AlignmentAdapter,
     aggregate_units,
     align_segment,
+    align_with_tail_trim,
     extend_line_ends,
     has_emission_evidence,
 )
@@ -257,6 +258,100 @@ def test_onset_timing_keeps_tail_with_emission_evidence(case):
     assert tail["status"] == "aligned"
     assert tail["start_sample"] is not None and tail["end_sample"] is not None
     assert line["status"] == "aligned"
+
+
+# 「い」の本来の位置はフレーム3(弱い)。末尾の「|」では「い」とblankの確率がどちらも微小。
+def pinned_tail(char_at_tail, blank_at_tail):
+    """
+    {
+      責務: [pinned_tail: 末尾が単語区切り(クラス4)だけになるemissionを作る(#228の再現)],
+      引数: [char_at_tail: 末尾の「い」の確率, blank_at_tail: 末尾のblankの確率],
+      戻り値: [6フレームのlog確率]
+    }
+    """
+    tail = {4: 1.0, 2: char_at_tail, 0: blank_at_tail}
+    return tail_emission([{0: 0.99}, {1: 0.99}, {0: 0.99}, {0: 0.7, 2: 0.3}, {0: 0.99}, tail])
+
+
+@pytest.mark.parametrize(
+    "char_at_tail,blank_at_tail,expected",
+    [(1e-8, 1e-9, (5, 6)), (1e-10, 1e-8, (3, 4))],
+)
+def test_tail_delimiter_frame_pins_the_last_token_by_tiny_probability_ratio(
+    char_at_tail, blank_at_tail, expected
+):
+    """
+    {
+      責務: [末尾フレームの挙動を固定する: 微小な確率の比だけで最後の文字の位置が決まる],
+      引数: [char_at_tail: 末尾の文字の確率, blank_at_tail: 末尾のblankの確率, expected: 区間]
+    }
+    """
+    emissions = pinned_tail(char_at_tail, blank_at_tail)
+    spans = align_tokens(emissions, [1, 2], 0, lambda: None)
+    assert (spans[-1].start_frame, spans[-1].end_frame) == expected
+
+
+@pytest.mark.parametrize("onset", [False, True])
+def test_trim_silent_tail_keeps_the_last_character_at_its_acoustic_position(case, onset):
+    """
+    {
+      責務: [末尾を除くと最後の文字が本来の位置に戻り、時刻は元のフレーム数で写すことを確かめる],
+      引数: [case: 整列の入力一式, onset: onset_timingを併用するか]
+    }
+    """
+    _, context, adapter, original = case
+    segment = original["segments"][0]
+    options = adapter.validate_options(
+        {"lyrics_artifact": "input.json", "trim_silent_tail": True, "onset_timing": onset}
+    )
+    line = align_segment(segment, pinned_tail(1e-8, 1e-9), {"あ": 1, "い": 2}, 0, options, context)
+    tail = line["characters"][1]
+    assert line["status"] == "aligned" and "silent_tail_trimmed" in line["flags"]
+    assert tail["observed_span"] == {"start_sample": 24_000, "end_sample": 32_000}
+    assert (tail["start_sample"], tail["end_sample"]) == (24_000, 32_000)
+    assert line["frame_count"] == 6
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        # 全フレームに根拠がある: 除くものが無い。
+        [{0: 0.99}, {1: 0.99}, {0: 0.99}, {2: 0.99}],
+        # 全フレームに根拠が無い: 除くと何も残らないので元のまま解く。
+        [{4: 1.0}, {4: 1.0}, {4: 1.0}],
+        # 除くと経路に必要なフレーム数が足りない: 元のまま解く。
+        [{1: 0.99}, {4: 1.0}],
+    ],
+)
+def test_trim_silent_tail_falls_back_to_the_untrimmed_path(rows):
+    """
+    {
+      責務: [除けない場合は従来の経路と同じ結果を返し、除外の印を出さないことを確かめる],
+      引数: [rows: フレームごとの確率]
+    }
+    """
+    emissions = tail_emission(rows)
+    spans, trimmed = align_with_tail_trim(
+        emissions, [1, 2], 0, {"trim_silent_tail": True}, lambda: None
+    )
+    assert not trimmed
+    assert spans == align_tokens(emissions, [1, 2], 0, lambda: None)
+
+
+def test_trim_silent_tail_is_disabled_by_default(case):
+    """
+    {
+      責務: [既定と無効指定では設定と出力が従来と一致することを確かめる],
+      引数: [case: 整列の入力一式]
+    }
+    """
+    _, _, adapter, _ = case
+    options = adapter.validate_options({"lyrics_artifact": "input.json"})
+    off = adapter.validate_options({"lyrics_artifact": "input.json", "trim_silent_tail": False})
+    assert "trim_silent_tail" not in options and options == off
+    assert run(case) == run(case, {"trim_silent_tail": False})
+    spans, trimmed = align_with_tail_trim(pinned_tail(1e-8, 1e-9), [1, 2], 0, options, lambda: None)
+    assert not trimmed and (spans[-1].start_frame, spans[-1].end_frame) == (5, 6)
 
 
 @pytest.mark.parametrize(
