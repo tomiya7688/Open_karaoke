@@ -10,6 +10,8 @@ set -u
 cd "$(git rev-parse --show-toplevel)"
 # このスクリプトが置かれた checkout のルート(worktree ごとに異なる)。
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# editable install(共有checkout)より先に、実行中のcheckoutの python/src を読ませる。既存のPYTHONPATHは後ろに連結する。
+export PYTHONPATH="$ROOT/python/src${PYTHONPATH:+:$PYTHONPATH}"
 BASE=origin/main
 ALL=0
 while [ $# -gt 0 ]; do
@@ -47,8 +49,6 @@ if changed '^python/|^pyproject'; then
     KEXPR="not test_unreadable_bundle_is_a_problem_not_a_crash"
     SUMMARY+="NOTE  pytest: Python>=3.13のため test_unreadable_bundle_is_a_problem_not_a_crash を除外(UNVERIFIED)"$'\n'
   fi
-  # editable install(共有checkout)より先に、実行中のcheckoutの python/src を読ませる。既存のPYTHONPATHは後ろに連結する。
-  export PYTHONPATH="$ROOT/python/src${PYTHONPATH:+:$PYTHONPATH}"
   if [ -n "$KEXPR" ]; then step "pytest python/tests" python3 -m pytest python/tests -q -p no:cacheprovider -k "$KEXPR"
   else step "pytest python/tests" python3 -m pytest python/tests -q -p no:cacheprovider; fi
 else skip "Python検査"; fi
