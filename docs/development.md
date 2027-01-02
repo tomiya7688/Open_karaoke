@@ -109,6 +109,9 @@ CA bundle that certifi resolves to, the standard-library default verify paths an
 a minimum is not met. `build.ps1` and `check.ps1` run both commands before installing the
 package, and every GitHub Actions job that calls `actions/setup-python` also calls
 `.github/actions/python-trust` (guarded by `python/tests/test_python_trust.py`).
+The pip and certifi floors written in `.github/actions/python-trust/action.yml`, `scripts/check.ps1`,
+`scripts/build.ps1` and this section must equal `REQUIRED_MINIMUMS` in `scripts/check_python_trust.py`;
+`test_pip_and_certifi_floors_in_ci_scripts_and_doc_match_the_required_minimums` fails on any drift.
 
 Existing virtual environments are not repaired by editing `pyproject.toml`: re-run the two
 commands in each one. Model weight downloads (`urllib`) use the operating system trust store,

@@ -323,3 +323,44 @@ def test_pyproject_certifi_floor_matches_the_required_minimum():
     minimum = ".".join(str(part) for part in trust.REQUIRED_MINIMUMS["certifi"])
     declared = [item for item in dependencies if re.match(r"certifi\b", item)]
     assert declared == [f"certifi>={minimum}"]
+
+
+def _floors_in(text, package):
+    """
+    {
+      責務: [_floors_in: 文書・スクリプトの本文から、指定パッケージの最小版(>=)の表記を取り出す],
+      処理: [
+        1: 「package>=版」と「package >= 版」の表記を正規表現で探す,
+        2: 見つかった版の文字列を出現順に返す
+      ],
+      引数: [text: 検査する本文, package: pip または certifi],
+      戻り値: [版の文字列の一覧。表記が無ければ空の一覧]
+    }
+    """
+    return re.findall(rf"\b{package}\s*>=\s*([0-9][0-9.]*[0-9])", text)
+
+
+def test_pip_and_certifi_floors_in_ci_scripts_and_doc_match_the_required_minimums():
+    """
+    {
+      責務: [test_pip_and_certifi_floors_in_ci_scripts_and_doc_match_the_required_minimums:
+             CI action・スクリプト・開発文書のpip/certifi下限が最小版とずれないことを確かめる],
+      処理: [
+        1: REQUIRED_MINIMUMSのpipとcertifiを「x.y.z」の版へ変換する,
+        2: 各ファイルに、その版の下限の表記が1つ以上あり、別の版の表記が無いことを確認する
+      ],
+      引数: [],
+      戻り値: [なし]
+    }
+    """
+    sites = [
+        REPO / ".github" / "actions" / "python-trust" / "action.yml",
+        REPO / "scripts" / "check.ps1",
+        REPO / "scripts" / "build.ps1",
+        REPO / "docs" / "development.md",
+    ]
+    for package in ("pip", "certifi"):
+        minimum = ".".join(str(part) for part in trust.REQUIRED_MINIMUMS[package])
+        for site in sites:
+            found = _floors_in(site.read_text(encoding="utf-8"), package)
+            assert found and set(found) == {minimum}, f"{site.relative_to(REPO)}: {package} {found}"
