@@ -45,6 +45,7 @@
 - **学習・重い推論**: 実装と検証はこのクラウド環境で行う。学習や推論の動作は、小規模な入力で必ずここで検証する（GPUが無ければCPUで小さく確認する）。本番規模の学習は、再現できる手順を `docs/` の該当設計書に書き、ユーザーがローカルで実行する。
 - **並列実行**: サブエージェントは1回の呼出しで最大8件（目安）を並列に進める。互いに同じファイルを触らない作業に分ける。
   - 独立した未着手の単位が複数あるときは、直接の Bash 作業で順番に進めず、サブエージェントで並列に進める（目安は8件）。上限は `.claude/hooks/parallel_guard.py` が拒否して守る。下限（並列にしているか）は、この項の運用で守る。
+- **不要物の削除（自動）**: PR を統合したら、その branch の worktree（`/home/user/scratch` 配下）・ローカル branch・ビルド成果物（`target/` など再生成できるもの）を削除する。未統合・未コミット・未 push の作業は残す。削除の前に `git merge-base --is-ancestor <branch> origin/main` で統合済みを確認する。これは利用者の承認を待たず行う定常作業で、ディスク使用率が 90% を超えたら最優先で行う。
 - **作業開始・完了**: skill `start-finish-checklist`（設計書・リンク・整形・テスト・worktree・個人情報の確認）を使う。整形は `.claude/cloud-rules/FORMAT_RULES.md`、検査は `python3 tools/check_docs.py` と `python3 tools/check_links.py`、文脈が約150kを超えたら `.claude/cloud-rules/HANDOFF.md`。
 - **除外（クラウドでは適用しない）**: Eドライブのworktree規則、共通キュー、学習キュー、Codex経由のWeb調査、複数AIレビューの起動手順（これらはローカル環境の仕組み）。
 <!-- /tomiya-common-rules -->
